@@ -1,0 +1,25 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Must match the Worker name in the Cloudflare dashboard.
+  "name": "bhojanwati",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+
+  // One trigger. src/schedule.ts works out what is due.
+  "triggers": { "crons": ["*/5 * * * *"] },
+
+  // Storage is created by the first deploy. There is no database to set up.
+  "durable_objects": {
+    "bindings": [{ "name": "HOUSEHOLD", "class_name": "Household" }]
+  },
+  "exports": {
+    "Household": { "type": "durable-object", "storage": "sqlite" }
+  }
+
+  // BOT_TOKEN, JOIN_CODE and ADMIN_KEY are secrets, added in the dashboard.
+  // They are not listed under "secrets.required" because that would make the
+  // very first deploy fail, before there is a Worker to add them to.
+}
