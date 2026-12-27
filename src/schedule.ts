@@ -32,8 +32,8 @@ function makeVisit(date: string, config: VisitConfig): Visit {
   return { id: `${date}-${config.slot}`, date, config };
 }
 
-function nextDate(date: string): string {
-  return new Date(Date.parse(`${date}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10);
+function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 /** Returns null for anything that is not a real visit id. */
@@ -45,14 +45,14 @@ export function parseVisit(id: string): Visit | null {
 
 export function visitAfter(visit: Visit): Visit {
   const next = VISITS[VISITS.indexOf(visit.config) + 1];
-  return next ? makeVisit(visit.date, next) : makeVisit(nextDate(visit.date), VISITS[0]!);
+  return next ? makeVisit(visit.date, next) : makeVisit(addDays(visit.date, 1), VISITS[0]!);
 }
 
 /** The first visit that has not reached its closing time. */
 export function visitAt(now: string): Visit {
   const date = now.slice(0, 10);
   const config = VISITS.find((v) => now < `${date}T${v.close}`);
-  return config ? makeVisit(date, config) : makeVisit(nextDate(date), VISITS[0]!);
+  return config ? makeVisit(date, config) : makeVisit(addDays(date, 1), VISITS[0]!);
 }
 
 export function isExpired(visit: Visit, now: string): boolean {
@@ -72,7 +72,11 @@ export function visitToOpen(closed: Visit, now: string): Visit {
  * run sends one message and not a backlog.
  */
 export function dueStep(visit: Visit, now: string): number | null {
-  const times = [visit.config.ask, ...visit.config.reminders];
-  const step = times.findLastIndex((t) => now >= `${visit.date}T${t}`);
+  const step = visit.config.prompts.findLastIndex(
+    (p) => now >= `${p.dayBefore ? addDays(visit.date, -1) : visit.date}T${p.time}`);
   return step < 0 ? null : step;
+}
+
+export function canBeDone(visit: Visit, now: string): boolean {
+  return now >= `${visit.date}T${visit.config.doneFrom}`;
 }

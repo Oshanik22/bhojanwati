@@ -29,6 +29,7 @@ export interface Shown {
 
 type Params = Record<string, unknown> & {
   chat_id: number; message_id: number; text: string;
+  disable_notification?: boolean;
   reply_markup?: { inline_keyboard: Keyboard };
 };
 
@@ -72,6 +73,16 @@ export class FakeTelegram implements Telegram {
     return this.calls.filter((c) => c.method === "answerCallbackQuery").map((c) => c.params.text);
   }
 
+  /** The bot's news messages in the group, without the live status. */
+  news(chat: number): string[] {
+    return this.in(chat).filter((m) => m.text.startsWith("🔔")).map((m) => m.text);
+  }
+
+  /** The live status message. */
+  live(chat: number): Shown {
+    return this.in(chat).filter((m) => m.text.startsWith("🍽")).at(-1)!;
+  }
+
   sentTo(chat: number): number {
     return this.calls.filter((c) => c.method === "sendMessage" && c.params.chat_id === chat).length;
   }
@@ -83,7 +94,7 @@ let households = 0;
 export class World {
   readonly tg = new FakeTelegram();
   private updateId = 1;
-  constructor(readonly store: Store, public now: number) {}
+  constructor(readonly store: Store, readonly sql: SqlStorage, public now: number) {}
 
   /** A new Bot every time, as after a restart: all state must be in SQLite. */
   private get bot() { return new Bot(this.store, this.tg, JOIN_CODE); }
@@ -146,7 +157,7 @@ export class World {
 export async function inWorld(local: string, test: (world: World) => Promise<void>): Promise<void> {
   const stub = env.HOUSEHOLD.getByName(`test-${households++}`);
   await runInDurableObject(stub, async (_instance, state) => {
-    await test(new World(new Store(state.storage.sql), ist(local)));
+    await test(new World(new Store(state.storage.sql), state.storage.sql, ist(local)));
   });
 }
 

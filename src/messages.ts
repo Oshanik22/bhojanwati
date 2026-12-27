@@ -11,14 +11,18 @@ export type Action =
   | { type: "done"; visitId: string }
   | { type: "confirm"; visitId: string; askedAt: number }
   | { type: "cancel"; visitId: string }
-  | { type: "refresh"; visitId: string };
+  | { type: "refresh"; visitId: string }
+  | { type: "guest"; visitId: string; change: 1 | -1 }
+  | { type: "noCook"; visitId: string; on: boolean };
 
-const CODES = { answer: "a", done: "d", confirm: "y", cancel: "n", refresh: "r" } as const;
+const CODES = { answer: "a", done: "d", confirm: "y", cancel: "n", refresh: "r", guest: "g", noCook: "c" } as const;
 
 export function encodeAction(action: Action): string {
   const extra =
     action.type === "answer" ? `:${action.choice}`
     : action.type === "confirm" ? `:${action.askedAt}`
+    : action.type === "guest" ? `:${action.change}`
+    : action.type === "noCook" ? `:${Number(action.on)}`
     : "";
   return `${CODES[action.type]}:${action.visitId}${extra}`;
 }
@@ -32,6 +36,8 @@ export function decodeAction(data: string): Action | null {
     case CODES.confirm: return { type: "confirm", visitId, askedAt: Number(extra) };
     case CODES.cancel: return { type: "cancel", visitId };
     case CODES.refresh: return { type: "refresh", visitId };
+    case CODES.guest: return extra === "1" || extra === "-1" ? { type: "guest", visitId, change: extra === "1" ? 1 : -1 } : null;
+    case CODES.noCook: return extra === "1" || extra === "0" ? { type: "noCook", visitId, on: extra === "1" } : null;
     default: return null;
   }
 }
@@ -71,7 +77,10 @@ function uniqueNames(replies: readonly Reply[]): Reply[] {
 }
 
 export function statusText(visit: Visit, row: VisitRow | undefined, replies: readonly Reply[]): string {
-  const { totals, groups, noReply } = tally(visit.config, uniqueNames(replies));
+  if (row?.no_cook_by) {
+    return `🍽 <b>${visitTitle(visit)}</b>\n\n🚫 <b>No cook.</b> Marked by ${escapeHtml(row.no_cook_by)}.`;
+  }
+  const { totals, groups, noReply, away } = tally(visit.config, uniqueNames(replies));
   const list = (names: string[]) => names.map(escapeHtml).join(", ");
   const lines = [
     `🍽 <b>${visitTitle(visit)}</b>`,
@@ -83,6 +92,7 @@ export function statusText(visit: Visit, row: VisitRow | undefined, replies: rea
       .map((g) => `${g.option.icon} ${g.option.label}: ${list(g.names)}`),
   ];
   if (noReply.length > 0) lines.push(`❔ No reply (counted as eating): ${list(noReply)}`);
+  if (away.length > 0) lines.push(`🧳 Away (not eating): ${list(away)}`);
   if (row?.closed_at) {
     const time = timeLabel(row.closed_at);
     lines.push("", row.closed_by
@@ -98,7 +108,13 @@ export function promptText(visit: Visit, step: number): string {
     : `⏰ <b>Reminder: ${visitTitle(visit)}</b>\nAre you eating? No reply counts as eating.`;
 }
 
-export function personalLine(config: VisitConfig, choice: string | null): string {
+/** "Breakfast: 3, Lunch: 4" */
+export function totalsLine(visit: Visit, replies: readonly Reply[]): string {
+  return tally(visit.config, replies).totals.map((t) => `${capitalise(t.meal)}: ${t.count}`).join(", ");
+}
+
+export function personalLine(config: VisitConfig, choice: string | null, away: boolean): string {
+  if (away) return "You are away. Send /back, or tap an answer, when you return.";
   const option = findOption(config, choice);
   return option
     ? `Your answer: <b>${option.label}</b>. You can change it until cooking is done.`
@@ -115,8 +131,21 @@ export function answerButtons(visit: Visit): Keyboard {
   return rows;
 }
 
-export function doneButton(visit: Visit): Keyboard {
-  return [[{ text: "👩‍🍳 Cooking done", callback_data: encodeAction({ type: "done", visitId: visit.id }) }]];
+export function guestButtons(visit: Visit): Keyboard {
+  const button = (text: string, change: 1 | -1) =>
+    ({ text, callback_data: encodeAction({ type: "guest", visitId: visit.id, change }) });
+  return [[button("➖ Guest", -1), button("➕ Guest", 1)]];
+}
+
+export function noCookButton(visit: Visit, on: boolean): Keyboard[number][number] {
+  return {
+    text: on ? "🚫 No cook" : "↩️ Cook is coming after all",
+    callback_data: encodeAction({ type: "noCook", visitId: visit.id, on }),
+  };
+}
+
+export function doneButton(visit: Visit): Keyboard[number][number] {
+  return { text: "👩‍🍳 Cooking done", callback_data: encodeAction({ type: "done", visitId: visit.id }) };
 }
 
 export function refreshButton(visit: Visit): Keyboard {
@@ -134,9 +163,12 @@ export function confirmButtons(visit: Visit, askedAt: number): Keyboard {
 export const HELP = [
   "<b>Bhojanwati</b> asks who is eating, so the cook knows how much to make.",
   "",
-  "• I ask before each visit and remind you if you forget.",
+  "• I ask before each visit and remind you every hour until you answer.",
   "• Tap a button to answer. Tap another one to change it.",
   "• If you don't reply, you are counted as eating.",
+  "• Tap ➕ Guest for extra people. They eat what you eat.",
+  "• Going away? Send /away, then /back when you return.",
+  "• Cook on leave? Tap “No cook” and the reminders stop for that visit.",
   "• /status shows the count, and lets you answer early.",
   "• After the cook finishes, anyone can press “Cooking done”.",
   "",

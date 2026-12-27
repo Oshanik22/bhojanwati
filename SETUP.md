@@ -52,7 +52,7 @@ Run this again if you change `BOT_TOKEN` or the Worker's address.
 1. Open the join link and press **Start**.
 2. Tap an answer, then a different one.
 3. Send `/status`.
-4. Press **Cooking done** and confirm. The button is there only from 00:00 to 12:00 and from 17:00 to 23:00, India time.
+4. Press **Cooking done** and confirm. The button is there only from 00:00 to 12:00 and from 17:00 to 22:00, India time.
 
 ## 6. Invite the others
 

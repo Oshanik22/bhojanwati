@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { VISITS } from "../src/config";
-import { dueStep, isExpired, localTime, parseVisit, visitAfter, visitAt, visitToOpen } from "../src/schedule";
+import { canBeDone, dueStep, isExpired, localTime, parseVisit, visitAfter, visitAt, visitToOpen } from "../src/schedule";
 
 const morning = parseVisit("2026-01-31-1")!;
 const evening = parseVisit("2026-01-31-2")!;
@@ -12,10 +12,14 @@ describe("time zone", () => {
   });
 
   it("matches the agreed meal times", () => {
-    expect(VISITS.map((v) => [v.ask, v.reminders, v.close])).toEqual([
-      ["00:00", ["08:00", "08:45"], "12:00"],
-      ["17:00", ["19:00", "19:40"], "23:00"],
+    const prompts = VISITS.map((v) => v.prompts.map((p) =>
+      `${p.dayBefore ? "-" : ""}${p.time.slice(0, 2)}${p.silent ? " silent" : ""}`));
+    expect(prompts).toEqual([
+      ["-22", "-23", "00", "01 silent", "02 silent", "03 silent", "04 silent", "05 silent", "06 silent",
+        "07", "08", "09", "10", "11"],
+      ["17", "18", "19", "20", "21"],
     ]);
+    expect(VISITS.map((v) => v.close)).toEqual(["12:00", "22:00"]);
   });
 });
 
@@ -24,8 +28,8 @@ describe("which visit is open", () => {
     ["2026-01-31T00:00", "2026-01-31-1"],
     ["2026-01-31T11:59", "2026-01-31-1"],
     ["2026-01-31T12:00", "2026-01-31-2"],
-    ["2026-01-31T22:59", "2026-01-31-2"],
-    ["2026-01-31T23:00", "2026-02-01-1"],
+    ["2026-01-31T21:59", "2026-01-31-2"],
+    ["2026-01-31T22:00", "2026-02-01-1"],
     ["2026-12-31T23:30", "2027-01-01-1"],
     ["2028-02-28T23:30", "2028-02-29-1"],
   ])("at %s it is %s", (now, id) => expect(visitAt(now).id).toBe(id));
@@ -52,11 +56,18 @@ describe("which visit is open", () => {
 
 describe("what is due", () => {
   it.each([
-    ["2026-01-30T23:59", null], ["2026-01-31T00:00", 0], ["2026-01-31T07:59", 0],
-    ["2026-01-31T08:00", 1], ["2026-01-31T08:44", 1], ["2026-01-31T08:45", 2],
+    ["2026-01-30T21:59", null], ["2026-01-30T22:00", 0], ["2026-01-30T22:59", 0], ["2026-01-30T23:00", 1],
+    ["2026-01-31T00:00", 2], ["2026-01-31T07:00", 9], ["2026-01-31T11:59", 13],
   ])("morning at %s: %s", (now, step) => expect(dueStep(morning, now)).toBe(step));
 
   it.each([
-    ["2026-01-31T16:59", null], ["2026-01-31T17:00", 0], ["2026-01-31T19:00", 1], ["2026-01-31T19:40", 2],
+    ["2026-01-31T16:59", null], ["2026-01-31T17:00", 0], ["2026-01-31T18:00", 1], ["2026-01-31T21:00", 4],
   ])("evening at %s: %s", (now, step) => expect(dueStep(evening, now)).toBe(step));
+
+  it("lets a visit be marked done only on its own day", () => {
+    expect(canBeDone(morning, "2026-01-30T23:59")).toBe(false);
+    expect(canBeDone(morning, "2026-01-31T00:00")).toBe(true);
+    expect(canBeDone(evening, "2026-01-31T16:59")).toBe(false);
+    expect(canBeDone(evening, "2026-01-31T17:00")).toBe(true);
+  });
 });

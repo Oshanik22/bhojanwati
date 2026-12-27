@@ -1,8 +1,8 @@
 /** What the bot does with each Telegram update and each cron run. */
-import { CONFIRM_MS, KEEP_DAYS, MAX_MEMBERS } from "./config";
+import { CONFIRM_MS, KEEP_DAYS, MAX_GUESTS, MAX_MEMBERS } from "./config";
 import { findOption } from "./meals";
 import * as msg from "./messages";
-import { dueStep, isExpired, localTime, parseVisit, visitAt, visitToOpen, type Visit } from "./schedule";
+import { canBeDone, dueStep, isExpired, localTime, parseVisit, visitAt, visitToOpen, type Visit } from "./schedule";
 import { isValidJoinCode, safeEqual } from "./secrets";
 import type { Member, Store } from "./store";
 import type { CallbackQuery, Keyboard, Message, Result, Telegram, Update } from "./telegram";
@@ -45,6 +45,7 @@ export class Bot {
   /** Closes a visit and returns the next one, now open for answers. */
   private closeVisit(visit: Visit, by: string | null, now: number): Visit {
     this.store.closeVisit(visit.id, now, by);
+    this.store.setSummary(visit.id, this.statusText(visit));
     return this.openVisit(visitToOpen(visit, localTime(now)), now);
   }
 
@@ -59,12 +60,13 @@ export class Bot {
 
   private async sendPrompts(visit: Visit, now: number): Promise<void> {
     const step = dueStep(visit, localTime(now));
-    if (step === null) return;
-    for (const { id, choice } of this.store.replies(visit.id)) {
+    if (step === null || this.isNoCook(visit)) return;
+    const silent = visit.config.prompts[step]?.silent;
+    for (const { id, choice, away } of this.store.replies(visit.id)) {
       // Claimed before sending: if we crash or time out in between, a reminder
       // may be lost, but it is never sent twice.
-      if (choice !== null || !this.store.claimPrompt(visit.id, id, step)) continue;
-      const sent = await this.send(id, msg.promptText(visit, step), msg.answerButtons(visit));
+      if (away || choice !== null || !this.store.claimPrompt(visit.id, id, step)) continue;
+      const sent = await this.send(id, msg.promptText(visit, step), msg.answerButtons(visit), silent);
       // "Too many requests" means it was certainly not delivered, so retry later.
       if (!sent.ok && sent.code === 429) this.store.releasePrompt(visit.id, id, step);
     }
@@ -101,13 +103,32 @@ export class Bot {
     if (!isValidJoinCode(this.joinCode) || !(await safeEqual(code, this.joinCode))) return;
     if (this.store.members().length >= MAX_MEMBERS) return;
     this.store.saveMember(id, name, now);
-    const visit = this.currentVisit(now);
-    // The status message below already asks, so don't repeat it on the next tick.
-    const step = dueStep(visit, localTime(now));
-    if (step !== null) this.store.claimPrompt(visit.id, id, step);
+    this.skipDuePrompt(id, now);
     await this.send(id, `👋 Welcome, ${msg.escapeHtml(name)}!\n\n${msg.HELP}`);
     await this.sendPrivateStatus(id, now);
     await this.syncGroup(now);
+  }
+
+  /** For when we are about to show the answer buttons anyway. */
+  private skipDuePrompt(memberId: number, now: number): void {
+    const visit = this.currentVisit(now);
+    const step = dueStep(visit, localTime(now));
+    if (step !== null) this.store.claimPrompt(visit.id, memberId, step);
+  }
+
+  private async setAway(member: Member, away: boolean, now: number): Promise<void> {
+    const visit = this.currentVisit(now);
+    const changed = this.store.replies(visit.id).find((r) => r.id === member.id)?.away !== away;
+    this.store.setAway(member.id, away);
+    if (away) {
+      this.store.clearAnswer(visit.id, member.id);
+      await this.send(member.id, "🧳 You are away. You count as not eating, and I won't ask, until you send /back.");
+    } else {
+      this.skipDuePrompt(member.id, now);
+      await this.sendPrivateStatus(member.id, now);
+    }
+    await this.syncGroup(now);
+    if (changed) await this.announce(visit, `${msg.escapeHtml(member.name)} is ${away ? "away" : "back"}.`);
   }
 
   private async onPrivateCommand(command: string | undefined, member: Member, now: number): Promise<void> {
@@ -116,6 +137,9 @@ export class Bot {
       case "status":
         await this.sendPrivateStatus(member.id, now);
         break;
+      case "away":
+      case "back":
+        return this.setAway(member, command === "away", now);
       case "linkgroup":
         await this.send(member.id, "Send /linkgroup inside your group, after adding me to it.");
         break;
@@ -161,17 +185,54 @@ export class Bot {
       return this.syncGroup(now);
     }
 
+    const noCook = this.isNoCook(visit);
+    if (noCook && action.type !== "noCook" && action.type !== "refresh") {
+      await this.toast(query, "The cook isn't coming for this meal. Nothing was changed.", true);
+      if (message && isPrivate) await this.showPrivateStatus(message, visit, member.id, now);
+      return;
+    }
+
+    const name = msg.escapeHtml(member.name);
+    const mine = this.store.replies(visit.id).find((r) => r.id === member.id)!;
+    /** Tells the group about a change, after the live message is updated. */
+    let news: string | null = null;
     let confirming = false;
     switch (action.type) {
       case "answer": {
         const option = findOption(visit.config, action.choice);
         if (!option) return this.toast(query, "That button no longer works.");
-        this.store.answer(visit.id, member.id, option.id);
+        const before = findOption(visit.config, mine.choice);
+        // Guests eat what their host eats, so they go if the host isn't eating.
+        this.store.answer(visit.id, member.id, option.id, option.meals.length > 0 ? mine.guests : 0);
+        this.store.setAway(member.id, false);
+        if (mine.away) news = `${name} is back: ${option.label}.`;
+        else if (before && before !== option) news = `${name} changed from ${before.label} to ${option.label}.`;
         await this.toast(query, `Saved: ${option.label}`);
         break;
       }
+      case "guest": {
+        const option = findOption(visit.config, mine.choice);
+        if (!option || option.meals.length === 0) {
+          return this.toast(query, "Guests eat what you eat, so first choose a meal for yourself.", true);
+        }
+        const guests = Math.min(MAX_GUESTS, Math.max(0, mine.guests + action.change));
+        if (guests !== mine.guests) {
+          this.store.answer(visit.id, member.id, option.id, guests);
+          news = guests === 0 ? `${name} has no guests now.` : `${name} has ${guests} guest${guests === 1 ? "" : "s"}.`;
+        }
+        await this.toast(query, `Your guests: ${guests}`);
+        break;
+      }
+      case "noCook":
+        if (noCook !== action.on) {
+          this.store.setNoCook(visit.id, action.on ? member.name : null);
+          this.store.setSetting("confirm_at", null);
+          news = action.on ? `${name} says the cook isn't coming.` : `${name} says the cook is coming after all.`;
+        }
+        await this.toast(query, action.on ? "Marked as no cook." : "The cook is coming.");
+        break;
       case "done":
-        if (dueStep(visit, localTime(now)) === null) {
+        if (!canBeDone(visit, localTime(now))) {
           return this.toast(query, "It is too early to mark this visit as done.", true);
         }
         confirming = true;
@@ -195,19 +256,32 @@ export class Bot {
         await this.toast(query, "Up to date.");
     }
 
-    if (message && isPrivate) {
-      const view = this.privateStatus(visit, member.id, now);
-      await this.edit(message.chat.id, message.message_id, view.text,
-        confirming ? msg.confirmButtons(visit, now) : view.buttons);
-    }
+    if (message && isPrivate) await this.showPrivateStatus(message, visit, member.id, now, confirming);
     await this.syncGroup(now);
+    if (news) await this.announce(visit, news);
+  }
+
+  private async showPrivateStatus(
+    message: Message, visit: Visit, memberId: number, now: number, confirming = false,
+  ): Promise<void> {
+    const view = this.privateStatus(visit, memberId, now);
+    await this.edit(message.chat.id, message.message_id, view.text,
+      confirming ? msg.confirmButtons(visit, now) : view.buttons);
+  }
+
+  /** A normal group message, because edits to the live one don't notify anybody. */
+  private async announce(visit: Visit, news: string): Promise<void> {
+    const chatId = this.store.groupId;
+    if (chatId === null) return;
+    const totals = this.isNoCook(visit) ? "" : `\n${msg.totalsLine(visit, this.store.replies(visit.id))}`;
+    await this.send(chatId, `🔔 <b>${msg.visitTitle(visit)}</b>\n${news}${totals}`);
   }
 
   /** Replaces an old message with its final result and removes its buttons. */
   private async showClosed(message: Message, visit: Visit): Promise<void> {
     const row = this.store.visit(visit.id);
-    const text = row?.closed_at
-      ? `${msg.statusText(visit, row, this.store.replies(visit.id))}\n\nSend /status for the next meal.`
+    const text = row?.summary
+      ? `${row.summary}\n\nSend /status for the next meal.`
       : "This meal is closed. Send /status for the next one.";
     await this.edit(message.chat.id, message.message_id, text, []);
   }
@@ -220,17 +294,25 @@ export class Bot {
 
   // Private status
 
+  private statusText(visit: Visit): string {
+    return msg.statusText(visit, this.store.visit(visit.id), this.store.replies(visit.id));
+  }
+
+  private isNoCook(visit: Visit): boolean {
+    return Boolean(this.store.visit(visit.id)?.no_cook_by);
+  }
+
   private privateStatus(visit: Visit, memberId: number, now: number): { text: string; buttons: Keyboard } {
-    const replies = this.store.replies(visit.id);
-    const choice = replies.find((r) => r.id === memberId)?.choice ?? null;
+    const mine = this.store.replies(visit.id).find((r) => r.id === memberId);
+    const personal = msg.personalLine(visit.config, mine?.choice ?? null, mine?.away ?? false);
     return {
       text: [
-        msg.statusText(visit, this.store.visit(visit.id), replies),
+        this.statusText(visit),
         "",
-        msg.personalLine(visit.config, choice),
+        ...(this.isNoCook(visit) ? [] : [personal]),
         `<i>As of ${msg.timeLabel(now)}</i>`,
       ].join("\n"),
-      buttons: [...msg.answerButtons(visit), ...this.doneButtonIfStarted(visit, now), ...msg.refreshButton(visit)],
+      buttons: [...this.visitButtons(visit, now), ...msg.refreshButton(visit)],
     };
   }
 
@@ -239,9 +321,14 @@ export class Bot {
     await this.send(memberId, view.text, view.buttons);
   }
 
-  /** Hidden until the visit's question is due, so tomorrow can't be closed tonight. */
-  private doneButtonIfStarted(visit: Visit, now: number): Keyboard {
-    return dueStep(visit, localTime(now)) === null ? [] : msg.doneButton(visit);
+  private visitButtons(visit: Visit, now: number): Keyboard {
+    if (this.isNoCook(visit)) return [[msg.noCookButton(visit, false)]];
+    const noCook = msg.noCookButton(visit, true);
+    return [
+      ...msg.answerButtons(visit),
+      ...msg.guestButtons(visit),
+      canBeDone(visit, localTime(now)) ? [msg.doneButton(visit), noCook] : [noCook],
+    ];
   }
 
   // Group status
@@ -257,13 +344,13 @@ export class Bot {
     for (const old of messages.filter((m) => m.visit_id !== visit.id)) {
       const closed = parseVisit(old.visit_id);
       const result = closed && await this.edit(old.chat_id, old.message_id,
-        msg.statusText(closed, this.store.visit(closed.id), this.store.replies(closed.id)), []);
+        this.store.visit(closed.id)?.summary ?? this.statusText(closed), []);
       if (!result || result.ok || !isTemporary(result)) this.store.forgetStatusMessage(old.visit_id);
     }
 
     const chatId = this.store.groupId;
     if (chatId === null) return;
-    const text = msg.statusText(visit, this.store.visit(visit.id), this.store.replies(visit.id));
+    const text = this.statusText(visit);
     const buttons = this.groupButtons(visit, now);
     const rendered = JSON.stringify([text, buttons]);
 
@@ -290,7 +377,7 @@ export class Bot {
   private groupButtons(visit: Visit, now: number): Keyboard {
     const askedAt = Number(this.store.getSetting("confirm_at") ?? NaN);
     if (now - askedAt <= CONFIRM_MS) return msg.confirmButtons(visit, askedAt);
-    return [...msg.answerButtons(visit), ...this.doneButtonIfStarted(visit, now)];
+    return this.visitButtons(visit, now);
   }
 
   /** Moves the live message to the bottom of the chat, keeping just one. */
