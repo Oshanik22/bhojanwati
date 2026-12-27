@@ -8,6 +8,8 @@ export const WEBHOOK_PATH = "/telegram";
 const COMMANDS = {
   all_private_chats: [
     { command: "status", description: "See who is eating, and answer" },
+    { command: "away", description: "Stop counting me until I'm back" },
+    { command: "back", description: "I'm back, count me again" },
     { command: "help", description: "How this bot works" },
   ],
   all_group_chats: [

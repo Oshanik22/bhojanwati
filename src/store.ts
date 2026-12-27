@@ -11,6 +11,10 @@ export interface VisitRow {
   closed_at: number | null;
   /** First name of whoever pressed "Cooking done", or null if it timed out. */
   closed_by: string | null;
+  /** First name of whoever said the cook isn't coming. */
+  no_cook_by: string | null;
+  /** The final status text, kept so later changes to members can't alter it. */
+  summary: string | null;
 }
 
 export interface StatusMessage {
@@ -42,6 +46,18 @@ export class Store {
         message_id INTEGER NOT NULL, rendered TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS updates (id INTEGER PRIMARY KEY, seen_at INTEGER NOT NULL);
     `);
+    this.addColumn("members", "away", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("answers", "guests", "INTEGER NOT NULL DEFAULT 0");
+    this.addColumn("visits", "no_cook_by", "TEXT");
+    this.addColumn("visits", "summary", "TEXT");
+  }
+
+  /** Upgrades a database created by an earlier version. */
+  private addColumn(table: string, column: string, type: string): void {
+    const columns = this.rows<{ name: string }>(`PRAGMA table_info(${table})`);
+    if (!columns.some((c) => c.name === column)) {
+      this.sql.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+    }
   }
 
   private rows<T>(query: string, ...args: SqlStorageValue[]): T[] {
@@ -84,7 +100,11 @@ export class Store {
 
   removeMember(id: number, openVisitId: string): void {
     this.sql.exec("DELETE FROM members WHERE id = ?", id);
-    this.sql.exec("DELETE FROM answers WHERE member_id = ? AND visit_id = ?", id, openVisitId);
+    this.clearAnswer(openVisitId, id);
+  }
+
+  setAway(id: number, away: boolean): void {
+    this.sql.exec("UPDATE members SET away = ? WHERE id = ?", away ? 1 : 0, id);
   }
 
   // Visits and answers
@@ -106,18 +126,30 @@ export class Store {
     this.sql.exec("UPDATE visits SET closed_at = ?, closed_by = ? WHERE id = ?", at, by, id);
   }
 
-  answer(visitId: string, memberId: number, choice: string): void {
+  setSummary(id: string, text: string): void {
+    this.sql.exec("UPDATE visits SET summary = ? WHERE id = ?", text, id);
+  }
+
+  setNoCook(id: string, by: string | null): void {
+    this.sql.exec("UPDATE visits SET no_cook_by = ? WHERE id = ?", by, id);
+  }
+
+  answer(visitId: string, memberId: number, choice: string, guests: number): void {
     this.sql.exec(
-      "INSERT OR REPLACE INTO answers (visit_id, member_id, choice) VALUES (?, ?, ?)",
-      visitId, memberId, choice);
+      "INSERT OR REPLACE INTO answers (visit_id, member_id, choice, guests) VALUES (?, ?, ?, ?)",
+      visitId, memberId, choice, guests);
+  }
+
+  clearAnswer(visitId: string, memberId: number): void {
+    this.sql.exec("DELETE FROM answers WHERE visit_id = ? AND member_id = ?", visitId, memberId);
   }
 
   replies(visitId: string): (Reply & Member)[] {
-    return this.rows(
-      `SELECT m.id, m.name, a.choice FROM members m
+    return this.rows<Omit<Reply, "away"> & Member & { away: number }>(
+      `SELECT m.id, m.name, m.away, a.choice, COALESCE(a.guests, 0) AS guests FROM members m
        LEFT JOIN answers a ON a.member_id = m.id AND a.visit_id = ?
        ORDER BY m.joined_at, m.id`,
-      visitId);
+      visitId).map((r) => ({ ...r, away: r.away === 1 }));
   }
 
   // Questions and reminders

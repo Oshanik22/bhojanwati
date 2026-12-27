@@ -10,30 +10,35 @@ Four people share a home cook who comes twice a day. Whoever is home has to say 
 🍽 Breakfast + lunch, Sat 31 Jan
 
 Breakfast: 3
-Lunch: 4
+Lunch: 5
 
 ✅ Both: Asha, Ravi
-🍱 Lunch only: Meera
+🍱 Lunch only: Meera +1
 ❔ No reply (counted as eating): Kabir
 
 [✅ Both]      [🍳 Breakfast only]
 [🍱 Lunch only] [❌ Neither]
-[👩‍🍳 Cooking done]
+[➖ Guest]     [➕ Guest]
+[👩‍🍳 Cooking done] [🚫 No cook]
 ```
 
 ## Features
 
 - **Private questions with buttons**, and reminders only for people who haven't answered.
 - **One live status message per visit** in the group, edited as answers change.
+- **Every changed answer is announced** in the group with the new total.
+- **Guests** can be added to a meal. They eat what their host eats.
+- **Away** people count as not eating and get no questions until they are back.
+- **"No cook"** stops the reminders for a visit when the cook is on leave.
 - **No reply counts as eating**, so nobody goes hungry, but it is clearly marked.
 - **"Cooking done"** closes the visit after a confirmation and opens the next one for early answers. Visits also close by themselves.
 - **Invite only.** People join with a private link, up to four. Everyone else is ignored.
 - **Set up from a phone.** A `/setup` page connects the bot to Telegram, with no terminal.
 
-| Visit | Ask | Remind | Closes by itself |
+| Visit | Ask | Remind until answered | Closes by itself |
 | --- | --- | --- | --- |
-| Breakfast + lunch | 00:00 | 08:00, 08:45 | 12:00 |
-| Dinner | 17:00 | 19:00, 19:40 | 23:00 |
+| Breakfast + lunch | 22:00 the night before | Every hour, silently from 01:00 to 06:00 | 12:00 |
+| Dinner | 17:00 | Every hour | 22:00 |
 
 Times are India time. They live in [`src/config.ts`](src/config.ts), with the meals and buttons.
 
@@ -41,6 +46,7 @@ Times are India time. They live in [`src/config.ts`](src/config.ts), with the me
 | --- | --- | --- |
 | `/status` | Private or group | Shows the count. In the group, it moves the live message to the bottom |
 | `/linkgroup` | Group | Shows the live count in this group |
+| `/away`, `/back` | Private | Stops and restarts being counted and asked |
 | `/help` | Private | Explains the bot |
 | `/leave` | Private | Leaves, and frees a place. Not in the menu, so it isn't tapped by accident |
 
@@ -74,7 +80,8 @@ flowchart LR
 - **Reminders are sent at most once.** Each is recorded *before* it is sent. If Telegram doesn't respond, that reminder may be lost, but it is never repeated. The only retry is after "too many requests", when it was certainly not delivered.
 - **After an outage, only the latest message is sent**, not a backlog.
 - **Every button names its visit.** A button for a closed visit is refused, so it can't touch a newer meal.
-- **"Cooking done" appears only once that visit's question is due**, so tomorrow's breakfast can't be closed tonight. Confirmation expires after two minutes.
+- **"Cooking done" appears only on the day of the visit**, so tomorrow's breakfast can't be closed tonight. Confirmation expires after two minutes.
+- **"No cook" is a mark, not a close**, so anyone can undo it if the cook turns up.
 - **The group message heals itself.** Cron compares what it should show with what it last showed, and edits only if they differ.
 - **Three secrets, not four.** The webhook secret is derived from the bot token with HMAC.
 - **No bot framework.** The bot uses a handful of Telegram methods, so it has no runtime dependencies.
@@ -89,7 +96,7 @@ npm run typecheck
 npm test
 ```
 
-The tests run in Cloudflare's local Workers runtime with a real SQLite Durable Object. Only Telegram is mocked. They cover the schedule and time zone, duplicate reminders, changed answers, missing replies, old buttons, non-members, the webhook check and the setup page. GitHub Actions runs the same commands on every pull request.
+The tests run in Cloudflare's local Workers runtime with a real SQLite Durable Object. Only Telegram is mocked. They cover the schedule and time zone, duplicate reminders, changed answers, missing replies, guests, away members, cook leave, old buttons, non-members, the webhook check and the setup page. GitHub Actions runs the same commands on every pull request.
 
 ## Deploy your own
 

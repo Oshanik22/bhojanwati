@@ -13,15 +13,31 @@ export interface Option {
   meals: readonly Meal[];
 }
 
+/** A private message asking for an answer. The first is the question, the rest are reminders. */
+export interface Prompt {
+  time: string;
+  /** Sent the evening before the visit. */
+  dayBefore?: boolean;
+  /** Arrives without a sound. */
+  silent?: boolean;
+}
+
+/** One prompt an hour, on the hour, from `first` to `last`. */
+const hourly = (first: number, last: number, extra: Omit<Prompt, "time"> = {}): Prompt[] =>
+  Array.from({ length: last - first + 1 }, (_, i) => ({
+    time: `${String(first + i).padStart(2, "0")}:00`, ...extra,
+  }));
+
 export interface VisitConfig {
   /** Sorts visits within a day, and is part of every visit id. */
   slot: string;
   name: string;
   meals: readonly Meal[];
   options: readonly Option[];
-  /** When the private question goes out. "Cooking done" also appears then. */
-  ask: string;
-  reminders: readonly string[];
+  /** In time order. Only people who haven't answered get them. */
+  prompts: readonly Prompt[];
+  /** "Cooking done" appears from this time, so a visit can't be closed the night before. */
+  doneFrom: string;
   /** When the visit closes if nobody presses "Cooking done". */
   close: string;
 }
@@ -38,8 +54,13 @@ export const VISITS: readonly VisitConfig[] = [
       { id: "lunch", label: "Lunch only", icon: "🍱", meals: ["lunch"] },
       { id: "neither", label: "Neither", icon: "❌", meals: [] },
     ],
-    ask: "00:00",
-    reminders: ["08:00", "08:45"],
+    prompts: [
+      ...hourly(22, 23, { dayBefore: true }),
+      ...hourly(0, 0),
+      ...hourly(1, 6, { silent: true }),
+      ...hourly(7, 11),
+    ],
+    doneFrom: "00:00",
     close: "12:00",
   },
   {
@@ -50,11 +71,14 @@ export const VISITS: readonly VisitConfig[] = [
       { id: "eating", label: "Eating", icon: "✅", meals: ["dinner"] },
       { id: "not", label: "Not eating", icon: "❌", meals: [] },
     ],
-    ask: "17:00",
-    reminders: ["19:00", "19:40"],
-    close: "23:00",
+    prompts: hourly(17, 21),
+    doneFrom: "17:00",
+    close: "22:00",
   },
 ];
+
+/** Most guests one person can add to a visit. */
+export const MAX_GUESTS = 10;
 
 /** How long the "are you sure?" step of "Cooking done" stays valid. */
 export const CONFIRM_MS = 2 * 60 * 1000;
