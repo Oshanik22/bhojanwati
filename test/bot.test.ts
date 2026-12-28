@@ -36,9 +36,9 @@ describe("joining", () => {
     inWorld(at("08:10"), async (w) => {
       await w.join(ASHA);
       const sent = w.tg.sentTo(ASHA.id);
-      await w.run(at("08:10"), at("08:55"));
+      await w.run(at("08:10"), at("09:25"));
       expect(w.tg.sentTo(ASHA.id)).toBe(sent);
-      await w.tick(at("09:00"));
+      await w.tick(at("09:30"));
       expect(w.tg.sentTo(ASHA.id)).toBe(sent + 1);
     }));
 
@@ -52,7 +52,7 @@ describe("joining", () => {
 });
 
 describe("questions and reminders", () => {
-  it("over a whole day, sends one an hour, exactly once, silent only from 1 to 6 am", () =>
+  it("over a whole day, sends each question and reminder exactly once, with a sound", () =>
     inWorld("2026-01-30T16:00", async (w) => {
       await w.join(ASHA);
       const seen: string[] = [];
@@ -66,9 +66,8 @@ describe("questions and reminders", () => {
         }
       }
       expect(seen).toEqual([
-        "22:00", "23:00", "00:00", "01:00 silent", "02:00 silent", "03:00 silent", "04:00 silent",
-        "05:00 silent", "06:00 silent", "07:00", "08:00", "09:00", "10:00", "11:00",
-        "17:00", "18:00", "19:00", "20:00", "21:00",
+        "22:00", "09:30", "09:45", "10:00", "10:15",
+        "17:00", "19:30", "19:45", "20:00", "20:15",
       ]);
     }));
 
@@ -87,7 +86,7 @@ describe("questions and reminders", () => {
     inWorld(at("16:00"), async (w) => {
       await w.join(ASHA);
       const sent = w.tg.sentTo(ASHA.id);
-      await w.run(at("19:42"), at("19:55"));
+      await w.run(at("19:47"), at("19:57"));
       expect(w.tg.sentTo(ASHA.id)).toBe(sent + 1);
     }));
 
@@ -118,24 +117,24 @@ describe("answers", () => {
 
       await w.press(ASHA, w.tg.last(ASHA.id), "Not eating");
       expect(w.tg.live(GROUP).text).toContain("<b>Dinner: 1</b>");
-      expect(w.tg.live(GROUP).text).toContain("❌ Not eating: Asha");
+      expect(w.tg.live(GROUP).text).toContain("Not eating: Asha");
 
-      await w.press(ASHA, w.tg.last(ASHA.id), "✅ Eating");
+      await w.press(ASHA, w.tg.last(ASHA.id), "Eating");
       expect(w.tg.live(GROUP).text).toContain("<b>Dinner: 2</b>");
       expect(w.tg.last(ASHA.id).text).toContain("Your answer: <b>Eating</b>");
-      expect(w.tg.in(GROUP).filter((m) => m.text.startsWith("🍽"))).toHaveLength(1);
+      expect(w.tg.in(GROUP).filter((m) => /^<b>(Dinner|Breakfast \+ lunch) · /.test(m.text))).toHaveLength(1);
     }));
 
   it("tells the group about every change, but not first answers or repeats", () =>
     inWorld(at("18:00"), async (w) => {
       await w.join(ASHA, RAVI);
       await w.say(ASHA, "/linkgroup", GROUP);
-      await w.press(ASHA, w.tg.live(GROUP), "✅ Eating");
-      await w.press(ASHA, w.tg.live(GROUP), "✅ Eating");
+      await w.press(ASHA, w.tg.live(GROUP), "Eating");
+      await w.press(ASHA, w.tg.live(GROUP), "Eating");
       expect(w.tg.news(GROUP)).toEqual([]);
       await w.press(ASHA, w.tg.live(GROUP), "Not eating");
       expect(w.tg.news(GROUP)).toEqual([
-        "🔔 <b>Dinner, Sat 31 Jan</b>\nAsha changed from Eating to Not eating.\nDinner: 1"]);
+        "<b>Update: Dinner · Sat 31 Jan</b>\nAsha changed from Eating to Not eating.\nDinner: 1"]);
       expect(w.tg.calls.at(-1)!.params.disable_notification).toBe(false);
     }));
 
@@ -170,7 +169,7 @@ describe("cooking done", () => {
       await w.press(RAVI, dinner, "Cooking done");
       expect(labels(dinner)).toEqual(["Yes, dinner is done", "No, go back"]);
       await w.press(RAVI, dinner, "No, go back");
-      expect(labels(dinner)).toContain("👩‍🍳 Cooking done");
+      expect(labels(dinner)).toContain("Cooking done");
       expect(dinner.text).not.toContain("Marked by");
 
       await w.press(RAVI, dinner, "Cooking done");
@@ -180,12 +179,12 @@ describe("cooking done", () => {
 
       const next = w.tg.live(GROUP);
       expect(next.id).not.toBe(dinner.id);
-      expect(next.text).toContain("Breakfast + lunch, Sun 1 Feb");
-      expect(labels(next)).not.toContain("👩‍🍳 Cooking done"); // can't close tomorrow tonight
+      expect(next.text).toContain("Breakfast + lunch · Sun 1 Feb");
+      expect(labels(next)).not.toContain("Cooking done"); // can't close tomorrow tonight
       await w.tick(at("22:00")); // even though its question has now gone out
-      expect(labels(next)).not.toContain("👩‍🍳 Cooking done");
+      expect(labels(next)).not.toContain("Cooking done");
       await w.tick("2026-02-01T00:00");
-      expect(labels(next)).toContain("👩‍🍳 Cooking done");
+      expect(labels(next)).toContain("Cooking done");
     }));
 
   it("does not send the next question early, and skips people who answered early", () =>
@@ -214,7 +213,7 @@ describe("cooking done", () => {
       w.now += 3 * 60_000;
       await w.press(ASHA, confirm, "Yes");
       expect(message.text).not.toContain("Marked by");
-      expect(labels(message)).toContain("👩‍🍳 Cooking done");
+      expect(labels(message)).toContain("Cooking done");
     }));
 
   it.each([["11:55", "12:00", "12:00 PM"], ["21:55", "22:00", "10:00 PM"]])(
@@ -237,21 +236,21 @@ describe("guests", () => {
       await w.join(ASHA, RAVI);
       await w.say(ASHA, "/linkgroup", GROUP);
       const group = w.tg.live(GROUP);
-      await w.press(ASHA, group, "➕ Guest");
+      await w.press(ASHA, group, "Add guest");
       expect(w.tg.toasts().at(-1)).toContain("first choose a meal for yourself");
 
-      await w.press(ASHA, group, "✅ Eating");
-      await w.press(ASHA, group, "➕ Guest");
-      await w.press(ASHA, group, "➕ Guest");
+      await w.press(ASHA, group, "Eating");
+      await w.press(ASHA, group, "Add guest");
+      await w.press(ASHA, group, "Add guest");
       expect(group.text).toContain("Dinner: 4");
       expect(group.text).toContain("Eating: Asha +2");
       expect(w.tg.news(GROUP).at(-1)).toContain("Asha has 2 guests.\nDinner: 4");
 
-      await w.press(ASHA, group, "➖ Guest");
+      await w.press(ASHA, group, "Remove guest");
       expect(group.text).toContain("Dinner: 3");
       await w.press(ASHA, group, "Not eating");
       expect(group.text).toContain("Dinner: 1");
-      await w.press(ASHA, group, "✅ Eating");
+      await w.press(ASHA, group, "Eating");
       expect(group.text).toContain("Dinner: 2");
     }));
 
@@ -260,9 +259,9 @@ describe("guests", () => {
       await w.join(ASHA);
       await w.say(ASHA, "/status");
       await w.press(ASHA, w.tg.last(ASHA.id), "Both");
-      await w.press(ASHA, w.tg.last(ASHA.id), "➖ Guest");
+      await w.press(ASHA, w.tg.last(ASHA.id), "Remove guest");
       expect(w.store.replies(`${DAY}-1`)[0]!.guests).toBe(0);
-      await w.press(ASHA, w.tg.last(ASHA.id), "➕ Guest");
+      await w.press(ASHA, w.tg.last(ASHA.id), "Add guest");
       await w.tick(at("12:00"));
       expect(w.store.replies(`${DAY}-2`)[0]!.guests).toBe(0);
     }));
@@ -281,13 +280,13 @@ describe("away", () => {
       const sent = w.tg.sentTo(RAVI.id);
       await w.run(at("16:05"), "2026-02-01T18:55");
       expect(w.tg.sentTo(RAVI.id)).toBe(sent);
-      expect(w.tg.live(GROUP).text).toContain("Dinner, Sun 1 Feb");
+      expect(w.tg.live(GROUP).text).toContain("Dinner · Sun 1 Feb");
       expect(w.tg.live(GROUP).text).toContain("Away (not eating): Ravi");
 
       await w.say(RAVI, "/back");
       expect(w.tg.live(GROUP).text).toContain("Dinner: 2");
-      await w.tick("2026-02-01T19:00");
-      expect(w.tg.sentTo(RAVI.id)).toBe(sent + 2); // the /back status, then the 7 pm reminder
+      await w.tick("2026-02-01T19:30");
+      expect(w.tg.sentTo(RAVI.id)).toBe(sent + 2); // the /back status, then the 7:30 pm reminder
     }));
 
   it("ends when they tap an answer", () =>
@@ -295,7 +294,7 @@ describe("away", () => {
       await w.join(ASHA);
       await w.say(ASHA, "/linkgroup", GROUP);
       await w.say(ASHA, "/away");
-      await w.press(ASHA, w.tg.live(GROUP), "✅ Eating");
+      await w.press(ASHA, w.tg.live(GROUP), "Eating");
       expect(w.tg.live(GROUP).text).toContain("Dinner: 1");
       expect(w.tg.news(GROUP).at(-1)).toContain("Asha is back: Eating.");
     }));
@@ -309,10 +308,10 @@ describe("no cook", () => {
       const old = copy(w.tg.live(GROUP));
       await w.press(ASHA, old, "No cook");
       expect(w.tg.live(GROUP).text).toContain("No cook.</b> Marked by Asha");
-      expect(labels(w.tg.live(GROUP))).toEqual(["↩️ Cook is coming after all"]);
+      expect(labels(w.tg.live(GROUP))).toEqual(["Cook is coming after all"]);
       expect(w.tg.news(GROUP).at(-1)).toContain("Asha says the cook isn't coming.");
 
-      await w.press(RAVI, old, "✅ Eating");
+      await w.press(RAVI, old, "Eating");
       expect(w.tg.toasts().at(-1)).toContain("Nothing was changed");
       expect(w.store.replies(`${DAY}-2`)[1]!.choice).toBeNull();
 
@@ -331,7 +330,7 @@ describe("no cook", () => {
       await w.press(ASHA, w.tg.live(GROUP), "coming after all");
       expect(w.tg.live(GROUP).text).toContain("Dinner: 1");
       const sent = w.tg.sentTo(ASHA.id);
-      await w.tick(at("18:00"));
+      await w.tick(at("19:30"));
       expect(w.tg.sentTo(ASHA.id)).toBe(sent + 1);
     }));
 });
@@ -352,7 +351,7 @@ describe("have you eaten", () => {
       await test(w);
     });
   const list = (w: import("./helpers").World, meal: string) =>
-    w.tg.in(GROUP).filter((m) => m.text.includes(`${meal}, Sat 31 Jan: who has eaten`));
+    w.tg.in(GROUP).filter((m) => m.text.includes(`Who has eaten: ${meal} · Sat 31 Jan`));
   const asks = (w: import("./helpers").World, id: number) =>
     w.tg.in(id).filter((m) => m.text.includes("ave you eaten")).map((m) => m.text);
 
@@ -361,10 +360,10 @@ describe("have you eaten", () => {
       await w.run(at("09:35"), at("09:55"));
       expect(asks(w, ASHA.id)).toEqual([]);
       await w.tick(at("10:00"));
-      expect(asks(w, ASHA.id)).toEqual(["🍛 Have you eaten breakfast?"]);
+      expect(asks(w, ASHA.id)).toEqual(["Have you eaten breakfast?"]);
       await w.run(at("10:05"), at("16:55"));
-      const breakfast = ["🍛 Have you eaten breakfast?", "⏰ Reminder: have you eaten breakfast?"];
-      const lunch = ["🍛 Have you eaten lunch?", "⏰ Reminder: have you eaten lunch?"];
+      const breakfast = ["Have you eaten breakfast?", "Reminder: have you eaten breakfast?"];
+      const lunch = ["Have you eaten lunch?", "Reminder: have you eaten lunch?"];
       expect(asks(w, ASHA.id)).toEqual([...breakfast, ...lunch]);
       expect(asks(w, RAVI.id)).toEqual(lunch);
       expect(asks(w, MEERA.id)).toEqual([]);
@@ -385,22 +384,22 @@ describe("have you eaten", () => {
   it("keeps one silent live list per meal in the group", () =>
     morningDone(async (w) => {
       await w.tick(at("14:00"));
-      expect(list(w, "Lunch")[0]!.text).toContain("⏳ Not yet: Asha, Ravi, Kabir");
+      expect(list(w, "Lunch")[0]!.text).toContain("Not yet: Asha, Ravi, Kabir");
       const news = w.tg.news(GROUP).length;
       await w.press(ASHA, list(w, "Lunch")[0]!, "Eaten");
       await w.press(RAVI, list(w, "Lunch")[0]!, "Skipping");
       expect(list(w, "Lunch")).toHaveLength(1);
-      expect(list(w, "Lunch")[0]!.text.split("\n").slice(1)).toEqual(
-        ["✅ Eaten: Asha", "⏳ Not yet: Kabir", "🆓 Skipping, share is free: Ravi"]);
-      expect(list(w, "Breakfast")[0]!.text).toContain("⏳ Not yet: Asha, Kabir");
+      expect(list(w, "Lunch")[0]!.text.split("\n").slice(2)).toEqual(
+        ["Eaten: Asha", "Not yet: Kabir", "Skipping, share is free: Ravi"]);
+      expect(list(w, "Breakfast")[0]!.text).toContain("Not yet: Asha, Kabir");
       expect(w.tg.news(GROUP)).toHaveLength(news);
-      const sends = w.tg.calls.filter((c) => c.method === "sendMessage" && c.params.text.includes("who has eaten") && c.params.chat_id === GROUP);
+      const sends = w.tg.calls.filter((c) => c.method === "sendMessage" && c.params.text.includes("Who has eaten") && c.params.chat_id === GROUP);
       expect(sends.every((c) => c.params.disable_notification)).toBe(true);
 
       await w.say(ASHA, "/status", GROUP);
       expect(list(w, "Lunch")).toHaveLength(1);
       await w.say(MEERA, "/status");
-      expect(w.tg.last(MEERA.id).text).toContain("✅ Eaten: Asha");
+      expect(w.tg.last(MEERA.id).text).toContain("Eaten: Asha");
     }));
 
   it("lets someone who wasn't counted say they ate, and ignores strangers", () =>
@@ -411,7 +410,7 @@ describe("have you eaten", () => {
       await w.press(STRANGER, lunch, "Eaten");
       expect(lunch.text).not.toMatch(/Meera|Stranger/);
       await w.press(MEERA, lunch, "Eaten");
-      expect(lunch.text).toContain("✅ Eaten: Meera");
+      expect(lunch.text).toContain("Eaten: Meera");
     }));
 
   it("runs beside the dinner question without touching it, then expires", () =>
@@ -433,7 +432,7 @@ describe("have you eaten", () => {
     inWorld(at("18:00"), async (w) => {
       await w.join(ASHA);
       await w.run(at("18:05"), "2026-02-01T01:00");
-      expect(asks(w, ASHA.id)).toEqual(["🍛 Have you eaten dinner?", "⏰ Reminder: have you eaten dinner?"]);
+      expect(asks(w, ASHA.id)).toEqual(["Have you eaten dinner?", "Reminder: have you eaten dinner?"]);
       await w.press(ASHA, w.tg.in(ASHA.id).findLast((m) => m.text.includes("eaten dinner"))!, "Eaten");
       expect(w.store.eaters(`${DAY}-2`, "dinner")[0]!.state).toBe("eaten");
     }));
@@ -459,7 +458,7 @@ it("a closed meal's result does not change when members change later", () =>
     const old = copy(w.tg.last(ASHA.id));
     await w.tick(at("22:00"));
     await w.say(RAVI, "/away");
-    await w.press(ASHA, old, "✅ Eating");
+    await w.press(ASHA, old, "Eating");
     expect(w.tg.in(ASHA.id).find((m) => m.id === old.id)!.text).toContain("Dinner: 2");
   }));
 

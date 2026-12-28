@@ -70,7 +70,7 @@ export function timeLabel(ms: number): string {
 }
 
 export function visitTitle(visit: Visit): string {
-  return `${visit.config.name}, ${dayLabel(visit.date)}`;
+  return `${visit.config.name} · ${dayLabel(visit.date)}`;
 }
 
 /** Tells apart two people with the same first name: "Asha", "Asha (2)". */
@@ -85,34 +85,34 @@ function uniqueNames<T extends { name: string }>(replies: readonly T[]): T[] {
 
 export function statusText(visit: Visit, row: VisitRow | undefined, replies: readonly Reply[]): string {
   if (row?.no_cook_by) {
-    return `🍽 <b>${visitTitle(visit)}</b>\n\n🚫 <b>No cook.</b> Marked by ${escapeHtml(row.no_cook_by)}.`;
+    return `<b>${visitTitle(visit)}</b>\n\n<b>No cook.</b> Marked by ${escapeHtml(row.no_cook_by)}.`;
   }
   const { totals, groups, noReply, away } = tally(visit.config, uniqueNames(replies));
   const list = (names: string[]) => names.map(escapeHtml).join(", ");
   const lines = [
-    `🍽 <b>${visitTitle(visit)}</b>`,
+    `<b>${visitTitle(visit)}</b>`,
     "",
     ...totals.map((t) => `<b>${capitalise(t.meal)}: ${t.count}</b>`),
     "",
     ...groups
       .filter((g) => g.names.length > 0)
-      .map((g) => `${g.option.icon} ${g.option.label}: ${list(g.names)}`),
+      .map((g) => `${g.option.label}: ${list(g.names)}`),
   ];
-  if (noReply.length > 0) lines.push(`❔ No reply (counted as eating): ${list(noReply)}`);
-  if (away.length > 0) lines.push(`🧳 Away (not eating): ${list(away)}`);
+  if (noReply.length > 0) lines.push(`No reply (counted as eating): ${list(noReply)}`);
+  if (away.length > 0) lines.push(`Away (not eating): ${list(away)}`);
   if (row?.closed_at) {
     const time = timeLabel(row.closed_at);
     lines.push("", row.closed_by
-      ? `👩‍🍳 Cooking done. Marked by ${escapeHtml(row.closed_by)} at ${time}.`
-      : `🔒 Closed automatically at ${time}.`);
+      ? `Cooking done. Marked by ${escapeHtml(row.closed_by)} at ${time}.`
+      : `Closed automatically at ${time}.`);
   }
   return lines.join("\n");
 }
 
 export function promptText(visit: Visit, step: number): string {
   return step === 0
-    ? `🍽 <b>${visitTitle(visit)}</b>\nAre you eating?`
-    : `⏰ <b>Reminder: ${visitTitle(visit)}</b>\nAre you eating? No reply counts as eating.`;
+    ? `<b>${visitTitle(visit)}</b>\nAre you eating?`
+    : `<b>Reminder: ${visitTitle(visit)}</b>\nAre you eating? No reply counts as eating.`;
 }
 
 /** "Breakfast: 3, Lunch: 4" */
@@ -130,7 +130,7 @@ export function personalLine(config: VisitConfig, choice: string | null, away: b
 
 export function answerButtons(visit: Visit): Keyboard {
   const buttons = visit.config.options.map((o) => ({
-    text: `${o.icon} ${o.label}`,
+    text: o.label,
     callback_data: encodeAction({ type: "answer", visitId: visit.id, choice: o.id }),
   }));
   const rows: Keyboard = [];
@@ -141,22 +141,22 @@ export function answerButtons(visit: Visit): Keyboard {
 export function guestButtons(visit: Visit): Keyboard {
   const button = (text: string, change: 1 | -1) =>
     ({ text, callback_data: encodeAction({ type: "guest", visitId: visit.id, change }) });
-  return [[button("➖ Guest", -1), button("➕ Guest", 1)]];
+  return [[button("Remove guest", -1), button("Add guest", 1)]];
 }
 
 export function noCookButton(visit: Visit, on: boolean): Keyboard[number][number] {
   return {
-    text: on ? "🚫 No cook" : "↩️ Cook is coming after all",
+    text: on ? "No cook" : "Cook is coming after all",
     callback_data: encodeAction({ type: "noCook", visitId: visit.id, on }),
   };
 }
 
 export function doneButton(visit: Visit): Keyboard[number][number] {
-  return { text: "👩‍🍳 Cooking done", callback_data: encodeAction({ type: "done", visitId: visit.id }) };
+  return { text: "Cooking done", callback_data: encodeAction({ type: "done", visitId: visit.id }) };
 }
 
 export function refreshButton(visit: Visit): Keyboard {
-  return [[{ text: "🔄 Refresh", callback_data: encodeAction({ type: "refresh", visitId: visit.id }) }]];
+  return [[{ text: "Refresh", callback_data: encodeAction({ type: "refresh", visitId: visit.id }) }]];
 }
 
 export function confirmButtons(visit: Visit, askedAt: number): Keyboard {
@@ -173,36 +173,36 @@ export function eatenText(visit: Visit, meal: Meal, eaters: readonly Eater[]): s
     .filter((e) => e.state === state)
     .map((e) => escapeHtml(e.name) + (e.guests > 0 ? ` +${e.guests}` : ""))
     .join(", ");
-  const lines = [`🍛 <b>${capitalise(meal)}, ${dayLabel(visit.date)}: who has eaten</b>`];
+  const lines = [`<b>Who has eaten: ${capitalise(meal)} · ${dayLabel(visit.date)}</b>`, ""];
   for (const [label, names] of [
-    ["✅ Eaten", list("eaten")],
-    ["⏳ Not yet", list(null)],
-    ["🆓 Skipping, share is free", list("skipping")],
+    ["Eaten", list("eaten")],
+    ["Not yet", list(null)],
+    ["Skipping, share is free", list("skipping")],
   ]) if (names) lines.push(`${label}: ${names}`);
   return lines.join("\n");
 }
 
 export function eatenPrompt(meal: Meal, step: number): string {
-  return step === 0 ? `🍛 Have you eaten ${meal}?` : `⏰ Reminder: have you eaten ${meal}?`;
+  return step === 0 ? `Have you eaten ${meal}?` : `Reminder: have you eaten ${meal}?`;
 }
 
 export const EATEN_LABELS = { eaten: "Eaten", skipping: "Skipping", not: "Not yet" } as const;
 
 export function eatenButtons(visit: Visit, meal: Meal): Keyboard {
-  const button = (icon: string, state: EatenState | null) => ({
-    text: `${icon} ${EATEN_LABELS[state ?? "not"]}`,
+  const button = (state: EatenState | null) => ({
+    text: EATEN_LABELS[state ?? "not"],
     callback_data: encodeAction({ type: "eaten", visitId: visit.id, meal, state }),
   });
-  return [[button("✅", "eaten"), button("⏳", null)], [button("🆓", "skipping")]];
+  return [[button("eaten"), button(null), button("skipping")]];
 }
 
 export const HELP = [
   "<b>Bhojanwati</b> asks who is eating, so the cook knows how much to make.",
   "",
-  "• I ask before each visit and remind you every hour until you answer.",
+  "• I ask before each visit and remind you every 15 minutes in the hour before the cook comes.",
   "• Tap a button to answer. Tap another one to change it.",
   "• If you don't reply, you are counted as eating.",
-  "• Tap ➕ Guest for extra people. They eat what you eat.",
+  "• Tap “Add guest” for extra people. They eat what you eat.",
   "• Going away? Send /away, then /back when you return.",
   "• Cook on leave? Tap “No cook” and the reminders stop for that visit.",
   "• /status shows the count, and lets you answer early.",

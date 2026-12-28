@@ -71,12 +71,11 @@ export class Bot {
   private async sendPrompts(visit: Visit, now: number): Promise<void> {
     const step = dueStep(visit, localTime(now));
     if (step === null || this.isNoCook(visit)) return;
-    const silent = visit.config.prompts[step]?.silent;
     for (const { id, choice, away } of this.store.replies(visit.id)) {
       // Claimed before sending: if we crash or time out in between, a reminder
       // may be lost, but it is never sent twice.
       if (away || choice !== null || !this.store.claimPrompt(visit.id, id, step)) continue;
-      const sent = await this.send(id, msg.promptText(visit, step), msg.answerButtons(visit), silent);
+      const sent = await this.send(id, msg.promptText(visit, step), msg.answerButtons(visit));
       // "Too many requests" means it was certainly not delivered, so retry later.
       if (!sent.ok && sent.code === 429) this.store.releasePrompt(visit.id, id, step);
     }
@@ -210,7 +209,7 @@ export class Bot {
     if (this.store.members().length >= MAX_MEMBERS) return;
     this.store.saveMember(id, name, now);
     this.skipDuePrompt(id, now);
-    await this.send(id, `👋 Welcome, ${msg.escapeHtml(name)}!\n\n${msg.HELP}`);
+    await this.send(id, `Welcome, ${msg.escapeHtml(name)}!\n\n${msg.HELP}`);
     await this.sendPrivateStatus(id, now);
     await this.syncGroup(now);
   }
@@ -228,7 +227,7 @@ export class Bot {
     this.store.setAway(member.id, away);
     if (away) {
       this.store.clearAnswer(visit.id, member.id);
-      await this.send(member.id, "🧳 You are away. You count as not eating, and I won't ask, until you send /back.");
+      await this.send(member.id, "You are away. You count as not eating, and I won't ask, until you send /back.");
     } else {
       this.skipDuePrompt(member.id, now);
       await this.sendPrivateStatus(member.id, now);
@@ -381,7 +380,7 @@ export class Bot {
     const chatId = this.store.groupId;
     if (chatId === null) return;
     const totals = this.isNoCook(visit) ? "" : `\n${msg.totalsLine(visit, this.store.replies(visit.id))}`;
-    await this.send(chatId, `🔔 <b>${msg.visitTitle(visit)}</b>\n${news}${totals}`);
+    await this.send(chatId, `<b>Update: ${msg.visitTitle(visit)}</b>\n${news}${totals}`);
   }
 
   /** Replaces an old message with its final result and removes its buttons. */
