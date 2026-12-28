@@ -4,7 +4,7 @@
  * Local times are "YYYY-MM-DDTHH:MM" strings, which sort in time order, so
  * comparing two moments is plain string comparison.
  */
-import { TIME_ZONE, VISITS, type VisitConfig } from "./config";
+import { EATEN_ASK, EATEN_REMIND_MINUTES, TIME_ZONE, VISITS, type Meal, type VisitConfig } from "./config";
 
 export interface Visit {
   /** "2026-01-31-1". Ids sort in the order the visits happen. */
@@ -75,6 +75,19 @@ export function dueStep(visit: Visit, now: string): number | null {
   const step = visit.config.prompts.findLastIndex(
     (p) => now >= `${p.dayBefore ? addDays(visit.date, -1) : visit.date}T${p.time}`);
   return step < 0 ? null : step;
+}
+
+/**
+ * Which "Have you eaten?" message is due: 0 is the question, 1 is the only
+ * reminder, null means it is too early for either.
+ */
+export function eatenStep(visit: Visit, meal: Meal, closedAt: number, now: number): 0 | 1 | null {
+  const ask = EATEN_ASK[meal];
+  const start = "at" in ask
+    ? `${visit.date}T${ask.at}`
+    : localTime(closedAt + ask.minutesAfterCooking * 60_000);
+  if (localTime(now - EATEN_REMIND_MINUTES * 60_000) >= start) return 1;
+  return localTime(now) >= start ? 0 : null;
 }
 
 export function canBeDone(visit: Visit, now: string): boolean {

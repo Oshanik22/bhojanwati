@@ -77,6 +77,19 @@ export const VISITS: readonly VisitConfig[] = [
   },
 ];
 
+/** When to ask "Have you eaten?": a while after the visit closes, or at a fixed time. */
+export const EATEN_ASK: Record<Meal, { minutesAfterCooking: number } | { at: string }> = {
+  breakfast: { minutesAfterCooking: 30 },
+  lunch: { at: "14:00" },
+  dinner: { minutesAfterCooking: 30 },
+};
+
+/** The one reminder goes out this long after the question. */
+export const EATEN_REMIND_MINUTES = 60;
+
+/** "Eaten" buttons work for this long after the visit closes. */
+export const EATEN_OPEN_HOURS = 12;
+
 /** Most guests one person can add to a visit. */
 export const MAX_GUESTS = 10;
 

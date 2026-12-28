@@ -1,8 +1,8 @@
 /** Turns meal data into Telegram text and buttons. */
-import type { VisitConfig } from "./config";
+import type { Meal, VisitConfig } from "./config";
 import { findOption, tally, type Reply } from "./meals";
-import { localTime, type Visit } from "./schedule";
-import type { VisitRow } from "./store";
+import { localTime, parseVisit, type Visit } from "./schedule";
+import type { EatenState, Eater, VisitRow } from "./store";
 import type { Keyboard } from "./telegram";
 
 /** Button data. Each button names its visit, so it can never act on another one. */
@@ -13,9 +13,10 @@ export type Action =
   | { type: "cancel"; visitId: string }
   | { type: "refresh"; visitId: string }
   | { type: "guest"; visitId: string; change: 1 | -1 }
-  | { type: "noCook"; visitId: string; on: boolean };
+  | { type: "noCook"; visitId: string; on: boolean }
+  | { type: "eaten"; visitId: string; meal: Meal; state: EatenState | null };
 
-const CODES = { answer: "a", done: "d", confirm: "y", cancel: "n", refresh: "r", guest: "g", noCook: "c" } as const;
+const CODES = { answer: "a", done: "d", confirm: "y", cancel: "n", refresh: "r", guest: "g", noCook: "c", eaten: "e" } as const;
 
 export function encodeAction(action: Action): string {
   const extra =
@@ -23,12 +24,13 @@ export function encodeAction(action: Action): string {
     : action.type === "confirm" ? `:${action.askedAt}`
     : action.type === "guest" ? `:${action.change}`
     : action.type === "noCook" ? `:${Number(action.on)}`
+    : action.type === "eaten" ? `:${action.meal}:${action.state ?? "not"}`
     : "";
   return `${CODES[action.type]}:${action.visitId}${extra}`;
 }
 
 export function decodeAction(data: string): Action | null {
-  const [code, visitId, extra] = data.split(":");
+  const [code, visitId, extra, state] = data.split(":");
   if (!visitId) return null;
   switch (code) {
     case CODES.answer: return extra ? { type: "answer", visitId, choice: extra } : null;
@@ -38,6 +40,11 @@ export function decodeAction(data: string): Action | null {
     case CODES.refresh: return { type: "refresh", visitId };
     case CODES.guest: return extra === "1" || extra === "-1" ? { type: "guest", visitId, change: extra === "1" ? 1 : -1 } : null;
     case CODES.noCook: return extra === "1" || extra === "0" ? { type: "noCook", visitId, on: extra === "1" } : null;
+    case CODES.eaten: {
+      const meal = parseVisit(visitId)?.config.meals.find((m) => m === extra);
+      if (!meal || (state !== "eaten" && state !== "skipping" && state !== "not")) return null;
+      return { type: "eaten", visitId, meal, state: state === "not" ? null : state };
+    }
     default: return null;
   }
 }
@@ -67,7 +74,7 @@ export function visitTitle(visit: Visit): string {
 }
 
 /** Tells apart two people with the same first name: "Asha", "Asha (2)". */
-function uniqueNames(replies: readonly Reply[]): Reply[] {
+function uniqueNames<T extends { name: string }>(replies: readonly T[]): T[] {
   const seen = new Map<string, number>();
   return replies.map((r) => {
     const n = (seen.get(r.name) ?? 0) + 1;
@@ -160,6 +167,35 @@ export function confirmButtons(visit: Visit, askedAt: number): Keyboard {
   ];
 }
 
+export function eatenText(visit: Visit, meal: Meal, eaters: readonly Eater[]): string {
+  const people = uniqueNames(eaters);
+  const list = (state: EatenState | null) => people
+    .filter((e) => e.state === state)
+    .map((e) => escapeHtml(e.name) + (e.guests > 0 ? ` +${e.guests}` : ""))
+    .join(", ");
+  const lines = [`🍛 <b>${capitalise(meal)}, ${dayLabel(visit.date)}: who has eaten</b>`];
+  for (const [label, names] of [
+    ["✅ Eaten", list("eaten")],
+    ["⏳ Not yet", list(null)],
+    ["🆓 Skipping, share is free", list("skipping")],
+  ]) if (names) lines.push(`${label}: ${names}`);
+  return lines.join("\n");
+}
+
+export function eatenPrompt(meal: Meal, step: number): string {
+  return step === 0 ? `🍛 Have you eaten ${meal}?` : `⏰ Reminder: have you eaten ${meal}?`;
+}
+
+export const EATEN_LABELS = { eaten: "Eaten", skipping: "Skipping", not: "Not yet" } as const;
+
+export function eatenButtons(visit: Visit, meal: Meal): Keyboard {
+  const button = (icon: string, state: EatenState | null) => ({
+    text: `${icon} ${EATEN_LABELS[state ?? "not"]}`,
+    callback_data: encodeAction({ type: "eaten", visitId: visit.id, meal, state }),
+  });
+  return [[button("✅", "eaten"), button("⏳", null)], [button("🆓", "skipping")]];
+}
+
 export const HELP = [
   "<b>Bhojanwati</b> asks who is eating, so the cook knows how much to make.",
   "",
@@ -171,6 +207,7 @@ export const HELP = [
   "• Cook on leave? Tap “No cook” and the reminders stop for that visit.",
   "• /status shows the count, and lets you answer early.",
   "• After the cook finishes, anyone can press “Cooking done”.",
+  "• Later I ask if you have eaten. Tap “Skipping” if someone else can have your share.",
   "",
   "In your group, send /linkgroup to show the live count there.",
   "To stop using the bot, send /leave here.",

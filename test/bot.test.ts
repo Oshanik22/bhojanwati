@@ -62,7 +62,7 @@ describe("questions and reminders", () => {
         await w.tick(m < 24 * 60 ? `2026-01-30T${time}` : at(time));
         await w.tick(m < 24 * 60 ? `2026-01-30T${time}` : at(time)); // a duplicate cron run
         for (const c of w.tg.calls.slice(before)) {
-          if (c.params.chat_id === ASHA.id) seen.push(time + (c.params.disable_notification ? " silent" : ""));
+          if (c.params.chat_id === ASHA.id && !c.params.text.includes("eaten")) seen.push(time + (c.params.disable_notification ? " silent" : ""));
         }
       }
       expect(seen).toEqual([
@@ -196,11 +196,12 @@ describe("cooking done", () => {
       await w.press(ASHA, w.tg.last(ASHA.id), "Yes");
       await w.say(ASHA, "/status");
       await w.press(ASHA, w.tg.last(ASHA.id), "Neither");
-      const [asha, ravi] = [w.tg.sentTo(ASHA.id), w.tg.sentTo(RAVI.id)];
+      const questions = (id: number) => w.tg.in(id).filter((m) => m.text.includes("Are you eating?")).length;
+      const [asha, ravi] = [questions(ASHA.id), questions(RAVI.id)];
       await w.run(at("20:35"), at("21:55"));
-      expect([w.tg.sentTo(ASHA.id), w.tg.sentTo(RAVI.id)]).toEqual([asha, ravi]);
+      expect([questions(ASHA.id), questions(RAVI.id)]).toEqual([asha, ravi]);
       await w.tick(at("22:00"));
-      expect([w.tg.sentTo(ASHA.id), w.tg.sentTo(RAVI.id)]).toEqual([asha, ravi + 1]);
+      expect([questions(ASHA.id), questions(RAVI.id)]).toEqual([asha, ravi + 1]);
     }));
 
   it("confirmation expires after two minutes", () =>
@@ -332,6 +333,122 @@ describe("no cook", () => {
       const sent = w.tg.sentTo(ASHA.id);
       await w.tick(at("18:00"));
       expect(w.tg.sentTo(ASHA.id)).toBe(sent + 1);
+    }));
+});
+
+describe("have you eaten", () => {
+  /** Morning visit done at 9:30. Asha eats both, Ravi lunch only, Meera neither, Kabir never replied. */
+  const morningDone = (test: (w: import("./helpers").World) => Promise<void>) =>
+    inWorld(at("09:00"), async (w) => {
+      await w.join(ASHA, RAVI, MEERA, KABIR);
+      await w.say(ASHA, "/linkgroup", GROUP);
+      const live = w.tg.live(GROUP);
+      await w.press(ASHA, live, "Both");
+      await w.press(RAVI, live, "Lunch only");
+      await w.press(MEERA, live, "Neither");
+      await w.tick(at("09:30"));
+      await w.press(ASHA, live, "Cooking done");
+      await w.press(ASHA, live, "Yes");
+      await test(w);
+    });
+  const list = (w: import("./helpers").World, meal: string) =>
+    w.tg.in(GROUP).filter((m) => m.text.includes(`${meal}, Sat 31 Jan: who has eaten`));
+  const asks = (w: import("./helpers").World, id: number) =>
+    w.tg.in(id).filter((m) => m.text.includes("ave you eaten")).map((m) => m.text);
+
+  it("asks only people counted for the meal, twice at most, starting at the right time", () =>
+    morningDone(async (w) => {
+      await w.run(at("09:35"), at("09:55"));
+      expect(asks(w, ASHA.id)).toEqual([]);
+      await w.tick(at("10:00"));
+      expect(asks(w, ASHA.id)).toEqual(["🍛 Have you eaten breakfast?"]);
+      await w.run(at("10:05"), at("16:55"));
+      const breakfast = ["🍛 Have you eaten breakfast?", "⏰ Reminder: have you eaten breakfast?"];
+      const lunch = ["🍛 Have you eaten lunch?", "⏰ Reminder: have you eaten lunch?"];
+      expect(asks(w, ASHA.id)).toEqual([...breakfast, ...lunch]);
+      expect(asks(w, RAVI.id)).toEqual(lunch);
+      expect(asks(w, MEERA.id)).toEqual([]);
+      expect(asks(w, KABIR.id)).toEqual([...breakfast, ...lunch]);
+    }));
+
+  it("stops asking once answered, but still reminds after “Not yet”", () =>
+    morningDone(async (w) => {
+      await w.tick(at("10:00"));
+      await w.press(ASHA, w.tg.last(ASHA.id), "Eaten");
+      await w.press(KABIR, w.tg.last(KABIR.id), "Not yet");
+      expect(w.tg.last(ASHA.id).text).toContain("Your answer: <b>Eaten</b>");
+      const [asha, kabir] = [w.tg.sentTo(ASHA.id), w.tg.sentTo(KABIR.id)];
+      await w.tick(at("11:00"));
+      expect([w.tg.sentTo(ASHA.id), w.tg.sentTo(KABIR.id)]).toEqual([asha, kabir + 1]);
+    }));
+
+  it("keeps one silent live list per meal in the group", () =>
+    morningDone(async (w) => {
+      await w.tick(at("14:00"));
+      expect(list(w, "Lunch")[0]!.text).toContain("⏳ Not yet: Asha, Ravi, Kabir");
+      const news = w.tg.news(GROUP).length;
+      await w.press(ASHA, list(w, "Lunch")[0]!, "Eaten");
+      await w.press(RAVI, list(w, "Lunch")[0]!, "Skipping");
+      expect(list(w, "Lunch")).toHaveLength(1);
+      expect(list(w, "Lunch")[0]!.text.split("\n").slice(1)).toEqual(
+        ["✅ Eaten: Asha", "⏳ Not yet: Kabir", "🆓 Skipping, share is free: Ravi"]);
+      expect(list(w, "Breakfast")[0]!.text).toContain("⏳ Not yet: Asha, Kabir");
+      expect(w.tg.news(GROUP)).toHaveLength(news);
+      const sends = w.tg.calls.filter((c) => c.method === "sendMessage" && c.params.text.includes("who has eaten") && c.params.chat_id === GROUP);
+      expect(sends.every((c) => c.params.disable_notification)).toBe(true);
+
+      await w.say(ASHA, "/status", GROUP);
+      expect(list(w, "Lunch")).toHaveLength(1);
+      await w.say(MEERA, "/status");
+      expect(w.tg.last(MEERA.id).text).toContain("✅ Eaten: Asha");
+    }));
+
+  it("lets someone who wasn't counted say they ate, and ignores strangers", () =>
+    morningDone(async (w) => {
+      await w.tick(at("14:00"));
+      const lunch = list(w, "Lunch")[0]!;
+      await w.press(MEERA, lunch, "Skipping");
+      await w.press(STRANGER, lunch, "Eaten");
+      expect(lunch.text).not.toMatch(/Meera|Stranger/);
+      await w.press(MEERA, lunch, "Eaten");
+      expect(lunch.text).toContain("✅ Eaten: Meera");
+    }));
+
+  it("runs beside the dinner question without touching it, then expires", () =>
+    morningDone(async (w) => {
+      await w.tick(at("14:00"));
+      const lunch = list(w, "Lunch")[0]!;
+      const old = copy(lunch);
+      await w.tick(at("18:00"));
+      await w.press(ASHA, lunch, "Eaten");
+      expect(w.store.replies(`${DAY}-2`)[0]!.choice).toBeNull();
+      await w.tick(at("21:30"));
+      expect(lunch.buttons).toEqual([]);
+      await w.press(KABIR, old, "Eaten");
+      expect(w.tg.toasts().at(-1)).toContain("too late");
+      expect(w.store.eaters(`${DAY}-1`, "lunch").find((e) => e.name === "Kabir")!.state).toBeNull();
+    }));
+
+  it("covers dinner after an automatic close, past midnight", () =>
+    inWorld(at("18:00"), async (w) => {
+      await w.join(ASHA);
+      await w.run(at("18:05"), "2026-02-01T01:00");
+      expect(asks(w, ASHA.id)).toEqual(["🍛 Have you eaten dinner?", "⏰ Reminder: have you eaten dinner?"]);
+      await w.press(ASHA, w.tg.in(ASHA.id).findLast((m) => m.text.includes("eaten dinner"))!, "Eaten");
+      expect(w.store.eaters(`${DAY}-2`, "dinner")[0]!.state).toBe("eaten");
+    }));
+
+  it("asks nobody when there was no cook, or while they are away", () =>
+    inWorld(at("18:00"), async (w) => {
+      await w.join(ASHA);
+      await w.say(ASHA, "/linkgroup", GROUP);
+      await w.press(ASHA, w.tg.live(GROUP), "No cook");
+      await w.run(at("18:05"), at("23:55"));
+      expect(asks(w, ASHA.id)).toEqual([]);
+      await w.tick("2026-02-01T12:00"); // morning closes with Asha counted
+      await w.say(ASHA, "/away");
+      await w.run("2026-02-01T12:05", "2026-02-01T16:00");
+      expect(asks(w, ASHA.id)).toEqual([]);
     }));
 });
 

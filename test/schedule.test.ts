@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { VISITS } from "../src/config";
-import { canBeDone, dueStep, isExpired, localTime, parseVisit, visitAfter, visitAt, visitToOpen } from "../src/schedule";
+import { canBeDone, dueStep, eatenStep, isExpired, localTime, parseVisit, visitAfter, visitAt, visitToOpen } from "../src/schedule";
 
 const morning = parseVisit("2026-01-31-1")!;
 const evening = parseVisit("2026-01-31-2")!;
@@ -52,6 +52,15 @@ describe("which visit is open", () => {
   it("rejects ids that are not visits", () => {
     for (const id of ["", "2026-01-31", "2026-01-31-9", "x-1"]) expect(parseVisit(id)).toBeNull();
   });
+});
+
+describe("have you eaten", () => {
+  const ist = (time: string) => Date.parse(`2026-01-31T${time}:00+05:30`);
+  it.each([
+    ["breakfast", "09:59", null], ["breakfast", "10:00", 0], ["breakfast", "10:59", 0], ["breakfast", "11:00", 1],
+    ["lunch", "13:59", null], ["lunch", "14:00", 0], ["lunch", "15:00", 1],
+  ] as const)("%s at %s, when cooking ended at 09:30: %s", (meal, now, step) =>
+    expect(eatenStep(morning, meal, ist("09:30"), ist(now))).toBe(step));
 });
 
 describe("what is due", () => {
