@@ -9,7 +9,6 @@ export interface Option {
   /** Stored in the database and in button data, so keep it short and stable. */
   id: string;
   label: string;
-  icon: string;
   meals: readonly Meal[];
 }
 
@@ -18,15 +17,16 @@ export interface Prompt {
   time: string;
   /** Sent the evening before the visit. */
   dayBefore?: boolean;
-  /** Arrives without a sound. */
-  silent?: boolean;
 }
 
-/** One prompt an hour, on the hour, from `first` to `last`. */
-const hourly = (first: number, last: number, extra: Omit<Prompt, "time"> = {}): Prompt[] =>
-  Array.from({ length: last - first + 1 }, (_, i) => ({
-    time: `${String(first + i).padStart(2, "0")}:00`, ...extra,
-  }));
+/** Every 15 minutes in the hour before the cook comes. */
+function beforeCook(arrives: string): Prompt[] {
+  const [hour, minute] = arrives.split(":").map(Number) as [number, number];
+  return [60, 45, 30, 15].map((before) => {
+    const at = hour * 60 + minute - before;
+    return { time: `${String(Math.floor(at / 60)).padStart(2, "0")}:${String(at % 60).padStart(2, "0")}` };
+  });
+}
 
 export interface VisitConfig {
   /** Sorts visits within a day, and is part of every visit id. */
@@ -49,17 +49,12 @@ export const VISITS: readonly VisitConfig[] = [
     name: "Breakfast + lunch",
     meals: ["breakfast", "lunch"],
     options: [
-      { id: "both", label: "Both", icon: "✅", meals: ["breakfast", "lunch"] },
-      { id: "breakfast", label: "Breakfast only", icon: "🍳", meals: ["breakfast"] },
-      { id: "lunch", label: "Lunch only", icon: "🍱", meals: ["lunch"] },
-      { id: "neither", label: "Neither", icon: "❌", meals: [] },
+      { id: "both", label: "Both", meals: ["breakfast", "lunch"] },
+      { id: "breakfast", label: "Breakfast only", meals: ["breakfast"] },
+      { id: "lunch", label: "Lunch only", meals: ["lunch"] },
+      { id: "neither", label: "Neither", meals: [] },
     ],
-    prompts: [
-      ...hourly(22, 23, { dayBefore: true }),
-      ...hourly(0, 0),
-      ...hourly(1, 6, { silent: true }),
-      ...hourly(7, 11),
-    ],
+    prompts: [{ time: "22:00", dayBefore: true }, ...beforeCook("10:30")],
     doneFrom: "00:00",
     close: "12:00",
   },
@@ -68,10 +63,10 @@ export const VISITS: readonly VisitConfig[] = [
     name: "Dinner",
     meals: ["dinner"],
     options: [
-      { id: "eating", label: "Eating", icon: "✅", meals: ["dinner"] },
-      { id: "not", label: "Not eating", icon: "❌", meals: [] },
+      { id: "eating", label: "Eating", meals: ["dinner"] },
+      { id: "not", label: "Not eating", meals: [] },
     ],
-    prompts: hourly(17, 21),
+    prompts: [{ time: "17:00" }, ...beforeCook("20:30")],
     doneFrom: "17:00",
     close: "22:00",
   },

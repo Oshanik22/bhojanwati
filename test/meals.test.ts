@@ -44,8 +44,8 @@ describe("status text", () => {
     expect(statusText(visit, undefined, [
       reply("Asha", "eating"), reply("Ravi", "not"), reply("Meera", null),
     ])).toBe([
-      "🍽 <b>Dinner, Sat 31 Jan</b>", "", "<b>Dinner: 2</b>", "",
-      "✅ Eating: Asha", "❌ Not eating: Ravi", "❔ No reply (counted as eating): Meera",
+      "<b>Dinner · Sat 31 Jan</b>", "", "<b>Dinner: 2</b>", "",
+      "Eating: Asha", "Not eating: Ravi", "No reply (counted as eating): Meera",
     ].join("\n"));
   });
 

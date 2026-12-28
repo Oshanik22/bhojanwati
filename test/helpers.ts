@@ -75,12 +75,12 @@ export class FakeTelegram implements Telegram {
 
   /** The bot's news messages in the group, without the live status. */
   news(chat: number): string[] {
-    return this.in(chat).filter((m) => m.text.startsWith("🔔")).map((m) => m.text);
+    return this.in(chat).filter((m) => m.text.startsWith("<b>Update: ")).map((m) => m.text);
   }
 
   /** The live status message. */
   live(chat: number): Shown {
-    return this.in(chat).filter((m) => m.text.startsWith("🍽")).at(-1)!;
+    return this.in(chat).filter((m) => /^<b>(Dinner|Breakfast \+ lunch) · /.test(m.text)).at(-1)!;
   }
 
   sentTo(chat: number): number {

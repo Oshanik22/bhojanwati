@@ -12,12 +12,10 @@ describe("time zone", () => {
   });
 
   it("matches the agreed meal times", () => {
-    const prompts = VISITS.map((v) => v.prompts.map((p) =>
-      `${p.dayBefore ? "-" : ""}${p.time.slice(0, 2)}${p.silent ? " silent" : ""}`));
+    const prompts = VISITS.map((v) => v.prompts.map((p) => `${p.dayBefore ? "day before " : ""}${p.time}`));
     expect(prompts).toEqual([
-      ["-22", "-23", "00", "01 silent", "02 silent", "03 silent", "04 silent", "05 silent", "06 silent",
-        "07", "08", "09", "10", "11"],
-      ["17", "18", "19", "20", "21"],
+      ["day before 22:00", "09:30", "09:45", "10:00", "10:15"],
+      ["17:00", "19:30", "19:45", "20:00", "20:15"],
     ]);
     expect(VISITS.map((v) => v.close)).toEqual(["12:00", "22:00"]);
   });
@@ -65,12 +63,12 @@ describe("have you eaten", () => {
 
 describe("what is due", () => {
   it.each([
-    ["2026-01-30T21:59", null], ["2026-01-30T22:00", 0], ["2026-01-30T22:59", 0], ["2026-01-30T23:00", 1],
-    ["2026-01-31T00:00", 2], ["2026-01-31T07:00", 9], ["2026-01-31T11:59", 13],
+    ["2026-01-30T21:59", null], ["2026-01-30T22:00", 0], ["2026-01-31T09:29", 0],
+    ["2026-01-31T09:30", 1], ["2026-01-31T09:44", 1], ["2026-01-31T10:15", 4], ["2026-01-31T11:59", 4],
   ])("morning at %s: %s", (now, step) => expect(dueStep(morning, now)).toBe(step));
 
   it.each([
-    ["2026-01-31T16:59", null], ["2026-01-31T17:00", 0], ["2026-01-31T18:00", 1], ["2026-01-31T21:00", 4],
+    ["2026-01-31T16:59", null], ["2026-01-31T17:00", 0], ["2026-01-31T19:29", 0], ["2026-01-31T19:30", 1], ["2026-01-31T20:15", 4],
   ])("evening at %s: %s", (now, step) => expect(dueStep(evening, now)).toBe(step));
 
   it("lets a visit be marked done only on its own day", () => {

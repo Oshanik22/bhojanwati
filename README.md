@@ -1,4 +1,4 @@
-# Bhojanwati 🍽
+# Bhojanwati
 
 A Telegram bot that tells a shared home cook how many people are eating.
 
@@ -7,19 +7,19 @@ A Telegram bot that tells a shared home cook how many people are eating.
 Four people share a home cook who comes twice a day. Whoever is home has to say how many to cook for, which means chasing everyone in a chat and counting replies. Bhojanwati asks each person, reminds the ones who forget, and keeps one live count in the group.
 
 ```
-🍽 Breakfast + lunch, Sat 31 Jan
+Breakfast + lunch · Sat 31 Jan
 
 Breakfast: 3
 Lunch: 5
 
-✅ Both: Asha, Ravi
-🍱 Lunch only: Meera +1
-❔ No reply (counted as eating): Kabir
+Both: Asha, Ravi
+Lunch only: Meera +1
+No reply (counted as eating): Kabir
 
-[✅ Both]      [🍳 Breakfast only]
-[🍱 Lunch only] [❌ Neither]
-[➖ Guest]     [➕ Guest]
-[👩‍🍳 Cooking done] [🚫 No cook]
+[ Both ]         [ Breakfast only ]
+[ Lunch only ]   [ Neither ]
+[ Remove guest ] [ Add guest ]
+[ Cooking done ] [ No cook ]
 ```
 
 ## Features
@@ -36,10 +36,10 @@ Lunch: 5
 - **Invite only.** People join with a private link, up to four. Everyone else is ignored.
 - **Set up from a phone.** A `/setup` page connects the bot to Telegram, with no terminal.
 
-| Visit | Ask | Remind until answered | Closes by itself |
-| --- | --- | --- | --- |
-| Breakfast + lunch | 22:00 the night before | Every hour, silently from 01:00 to 06:00 | 12:00 |
-| Dinner | 17:00 | Every hour | 22:00 |
+| Visit | Cook comes | Ask | Remind until answered | Closes by itself |
+| --- | --- | --- | --- | --- |
+| Breakfast + lunch | 10:30 | 22:00 the night before | 09:30, 09:45, 10:00, 10:15 | 12:00 |
+| Dinner | 20:30 | 17:00 | 19:30, 19:45, 20:00, 20:15 | 22:00 |
 
 After a meal is cooked, only the people counted for it are asked if they have eaten: breakfast and dinner 30 minutes after cooking is done, lunch at 14:00. There is one reminder an hour later, and the buttons work for 12 hours after cooking.
 

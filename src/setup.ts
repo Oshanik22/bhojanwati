@@ -124,7 +124,7 @@ input { border: 1px solid #888; margin-bottom: .8rem; }
 button { border: 0; background: #b45309; color: #fff; font-weight: 600; }
 summary { padding: .6rem 0; font-weight: 600; } a { overflow-wrap: anywhere; }
 </style></head>
-<body><h1>🍽 Bhojanwati setup</h1>${body}</body></html>`;
+<body><h1>Bhojanwati setup</h1>${body}</body></html>`;
   return new Response(html, {
     status,
     headers: {
