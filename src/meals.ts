@@ -22,19 +22,24 @@ export function findOption(config: VisitConfig, id: string | null): Option | und
   return config.options.find((o) => o.id === id);
 }
 
+/** How many plates of one meal this person needs, guests included. */
+export function plates(config: VisitConfig, reply: Reply, meal: Meal): number {
+  if (reply.away) return 0;
+  const meals = findOption(config, reply.choice)?.meals ?? config.meals;
+  return meals.includes(meal) ? 1 + reply.guests : 0;
+}
+
 /**
  * Someone who has not answered counts as eating every meal of the visit,
  * unless they are away.
  */
 export function tally(config: VisitConfig, replies: readonly Reply[]): Tally {
   const here = replies.filter((r) => !r.away);
-  const plates = (reply: Reply, meal: Meal) =>
-    (findOption(config, reply.choice)?.meals ?? config.meals).includes(meal) ? 1 + reply.guests : 0;
   const label = (r: Reply) => (r.guests > 0 ? `${r.name} +${r.guests}` : r.name);
   return {
     totals: config.meals.map((meal) => ({
       meal,
-      count: here.reduce((sum, r) => sum + plates(r, meal), 0),
+      count: here.reduce((sum, r) => sum + plates(config, r, meal), 0),
     })),
     groups: config.options.map((option) => ({
       option,

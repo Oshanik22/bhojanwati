@@ -1,4 +1,5 @@
 /** All reads and writes to the Durable Object's SQLite database. */
+import type { Meal } from "./config";
 import type { Reply } from "./meals";
 
 export interface Member {
@@ -25,6 +26,25 @@ export interface StatusMessage {
   rendered: string;
 }
 
+export type EatenState = "eaten" | "skipping";
+
+/** Someone who was counted for a meal, and whether they have eaten it. */
+export interface Eater {
+  member_id: number;
+  name: string;
+  guests: number;
+  /** Null means not yet. */
+  state: EatenState | null;
+}
+
+export interface EatenMessage {
+  visit_id: string;
+  meal: Meal;
+  chat_id: number;
+  message_id: number;
+  rendered: string;
+}
+
 type Setting = "group_id" | "bot_username" | "confirm_at";
 
 export class Store {
@@ -44,6 +64,14 @@ export class Store {
       CREATE TABLE IF NOT EXISTS status_messages (
         visit_id TEXT PRIMARY KEY, chat_id INTEGER NOT NULL,
         message_id INTEGER NOT NULL, rendered TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS eaters (
+        visit_id TEXT, meal TEXT, member_id INTEGER, name TEXT NOT NULL,
+        guests INTEGER NOT NULL, state TEXT, asked INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (visit_id, meal, member_id));
+      CREATE TABLE IF NOT EXISTS eaten_messages (
+        visit_id TEXT, meal TEXT, chat_id INTEGER NOT NULL,
+        message_id INTEGER NOT NULL, rendered TEXT NOT NULL,
+        PRIMARY KEY (visit_id, meal));
       CREATE TABLE IF NOT EXISTS updates (id INTEGER PRIMARY KEY, seen_at INTEGER NOT NULL);
     `);
     this.addColumn("members", "away", "INTEGER NOT NULL DEFAULT 0");
@@ -101,6 +129,7 @@ export class Store {
   removeMember(id: number, openVisitId: string): void {
     this.sql.exec("DELETE FROM members WHERE id = ?", id);
     this.clearAnswer(openVisitId, id);
+    this.sql.exec("DELETE FROM eaters WHERE member_id = ? AND state IS NULL", id);
   }
 
   setAway(id: number, away: boolean): void {
@@ -167,6 +196,67 @@ export class Store {
       visitId, memberId, step);
   }
 
+  // Who has eaten
+
+  visitsClosedSince(since: number): VisitRow[] {
+    return this.rows("SELECT * FROM visits WHERE closed_at > ? ORDER BY id", since);
+  }
+
+  /** Keeps an existing answer if the person is already listed. */
+  addEater(visitId: string, meal: Meal, member: Member, guests: number): void {
+    this.sql.exec(
+      "INSERT OR IGNORE INTO eaters (visit_id, meal, member_id, name, guests) VALUES (?, ?, ?, ?, ?)",
+      visitId, meal, member.id, member.name, guests);
+  }
+
+  eaters(visitId: string, meal: Meal): Eater[] {
+    return this.rows(
+      "SELECT member_id, name, guests, state FROM eaters WHERE visit_id = ? AND meal = ? ORDER BY rowid",
+      visitId, meal);
+  }
+
+  setEaten(visitId: string, meal: Meal, memberId: number, state: EatenState | null): void {
+    this.sql.exec(
+      "UPDATE eaters SET state = ? WHERE visit_id = ? AND meal = ? AND member_id = ?",
+      state, visitId, meal, memberId);
+  }
+
+  /** Members to ask who haven't said they ate, and aren't away. */
+  eatersToAsk(visitId: string, meal: Meal): number[] {
+    return this.rows<{ id: number }>(
+      `SELECT m.id FROM eaters e JOIN members m ON m.id = e.member_id
+       WHERE e.visit_id = ? AND e.meal = ? AND e.state IS NULL AND m.away = 0 ORDER BY e.rowid`,
+      visitId, meal).map((r) => r.id);
+  }
+
+  /** Records that message `step` is about to be sent. False if it already was. */
+  claimEatenAsk(visitId: string, meal: Meal, memberId: number, step: number): boolean {
+    return this.sql.exec(
+      "UPDATE eaters SET asked = ? WHERE visit_id = ? AND meal = ? AND member_id = ? AND asked < ?",
+      step + 1, visitId, meal, memberId, step + 1).rowsWritten > 0;
+  }
+
+  releaseEatenAsk(visitId: string, meal: Meal, memberId: number, step: number): void {
+    this.sql.exec(
+      "UPDATE eaters SET asked = ? WHERE visit_id = ? AND meal = ? AND member_id = ?",
+      step, visitId, meal, memberId);
+  }
+
+  eatenMessages(): EatenMessage[] {
+    return this.rows("SELECT * FROM eaten_messages ORDER BY visit_id, meal");
+  }
+
+  saveEatenMessage(m: EatenMessage): void {
+    this.sql.exec(
+      `INSERT OR REPLACE INTO eaten_messages (visit_id, meal, chat_id, message_id, rendered)
+       VALUES (?, ?, ?, ?, ?)`,
+      m.visit_id, m.meal, m.chat_id, m.message_id, m.rendered);
+  }
+
+  forgetEatenMessage(visitId: string, meal: Meal): void {
+    this.sql.exec("DELETE FROM eaten_messages WHERE visit_id = ? AND meal = ?", visitId, meal);
+  }
+
   // Group status messages
 
   /** Oldest first. Holds the open visit, plus any final edit still to be made. */
@@ -197,6 +287,7 @@ export class Store {
     this.sql.exec("DELETE FROM updates WHERE seen_at < ?", updatesBefore);
     this.sql.exec("DELETE FROM answers WHERE visit_id < ?", visitsBefore);
     this.sql.exec("DELETE FROM prompts WHERE visit_id < ?", visitsBefore);
+    this.sql.exec("DELETE FROM eaters WHERE visit_id < ?", visitsBefore);
     this.sql.exec("DELETE FROM visits WHERE id < ?", visitsBefore);
   }
 }

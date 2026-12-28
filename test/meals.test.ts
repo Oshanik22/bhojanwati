@@ -61,6 +61,8 @@ it("button data survives a round trip within Telegram's 64 bytes", () => {
     { type: "answer", visitId, choice: "breakfast" }, { type: "done", visitId },
     { type: "confirm", visitId, askedAt: 1769830000000 }, { type: "cancel", visitId }, { type: "refresh", visitId },
     { type: "guest", visitId, change: 1 }, { type: "guest", visitId, change: -1 },
+    { type: "eaten", visitId, meal: "breakfast", state: "skipping" },
+    { type: "eaten", visitId, meal: "lunch", state: null },
     { type: "noCook", visitId, on: true }, { type: "noCook", visitId, on: false },
   ] as const) {
     const data = encodeAction(action);

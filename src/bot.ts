@@ -1,13 +1,21 @@
 /** What the bot does with each Telegram update and each cron run. */
-import { CONFIRM_MS, KEEP_DAYS, MAX_GUESTS, MAX_MEMBERS } from "./config";
-import { findOption } from "./meals";
+import { CONFIRM_MS, EATEN_OPEN_HOURS, KEEP_DAYS, MAX_GUESTS, MAX_MEMBERS, type Meal } from "./config";
+import { findOption, plates } from "./meals";
 import * as msg from "./messages";
-import { canBeDone, dueStep, isExpired, localTime, parseVisit, visitAt, visitToOpen, type Visit } from "./schedule";
+import { canBeDone, dueStep, eatenStep, isExpired, localTime, parseVisit, visitAt, visitToOpen, type Visit } from "./schedule";
 import { isValidJoinCode, safeEqual } from "./secrets";
 import type { Member, Store } from "./store";
 import type { CallbackQuery, Keyboard, Message, Result, Telegram, Update } from "./telegram";
 
 const DAY_MS = 86_400_000;
+
+/** A cooked meal that people are now eating. */
+interface Serving {
+  visit: Visit;
+  meal: Meal;
+  /** 0 when the question is due, 1 when the reminder is. */
+  step: 0 | 1;
+}
 
 export class Bot {
   constructor(
@@ -20,6 +28,7 @@ export class Bot {
   async tick(now: number): Promise<void> {
     const visit = this.currentVisit(now);
     await this.sendPrompts(visit, now);
+    await this.askWhoHasEaten(now);
     await this.syncGroup(now);
   }
 
@@ -46,6 +55,7 @@ export class Bot {
   private closeVisit(visit: Visit, by: string | null, now: number): Visit {
     this.store.closeVisit(visit.id, now, by);
     this.store.setSummary(visit.id, this.statusText(visit));
+    if (!this.isNoCook(visit)) this.saveEaters(visit);
     return this.openVisit(visitToOpen(visit, localTime(now)), now);
   }
 
@@ -69,6 +79,102 @@ export class Bot {
       const sent = await this.send(id, msg.promptText(visit, step), msg.answerButtons(visit), silent);
       // "Too many requests" means it was certainly not delivered, so retry later.
       if (!sent.ok && sent.code === 429) this.store.releasePrompt(visit.id, id, step);
+    }
+  }
+
+  // Who has eaten
+
+  /** Fixes the list when cooking ends, so going away later doesn't change it. */
+  private saveEaters(visit: Visit): void {
+    for (const reply of this.store.replies(visit.id)) {
+      for (const meal of visit.config.meals) {
+        if (plates(visit.config, reply, meal) > 0) this.store.addEater(visit.id, meal, reply, reply.guests);
+      }
+    }
+  }
+
+  private servings(now: number): Serving[] {
+    return this.store.visitsClosedSince(now - EATEN_OPEN_HOURS * 3_600_000).flatMap((row) => {
+      const visit = parseVisit(row.id);
+      if (!visit || row.closed_at === null) return [];
+      const closedAt = row.closed_at;
+      return visit.config.meals.flatMap((meal) => {
+        const step = eatenStep(visit, meal, closedAt, now);
+        return step === null || this.store.eaters(visit.id, meal).length === 0 ? [] : [{ visit, meal, step }];
+      });
+    });
+  }
+
+  private async askWhoHasEaten(now: number): Promise<void> {
+    for (const { visit, meal, step } of this.servings(now)) {
+      for (const id of this.store.eatersToAsk(visit.id, meal)) {
+        // Claimed first, for the same reason as in sendPrompts.
+        if (!this.store.claimEatenAsk(visit.id, meal, id, step)) continue;
+        const sent = await this.send(id, msg.eatenPrompt(meal, step), msg.eatenButtons(visit, meal));
+        if (!sent.ok && sent.code === 429) this.store.releaseEatenAsk(visit.id, meal, id, step);
+      }
+    }
+  }
+
+  private async onEatenButton(
+    query: CallbackQuery, member: Member, visit: Visit,
+    action: Extract<msg.Action, { type: "eaten" }>, now: number,
+  ): Promise<void> {
+    const { meal, state } = action;
+    const message = query.message?.chat.type === "private" ? query.message : undefined;
+    if (!this.servings(now).some((s) => s.visit.id === visit.id && s.meal === meal)) {
+      await this.toast(query, `It is too late to change this ${meal}. Nothing was changed.`, true);
+      if (message) await this.edit(message.chat.id, message.message_id, this.eatenText(visit, meal), []);
+      return;
+    }
+    const isListed = this.store.eaters(visit.id, meal).some((e) => e.member_id === member.id);
+    if (!isListed) {
+      if (state !== "eaten") {
+        return this.toast(query, `You weren't counted for this ${meal}. Tap Eaten if you had some.`, true);
+      }
+      this.store.addEater(visit.id, meal, member, 0);
+    }
+    this.store.setEaten(visit.id, meal, member.id, state);
+    const label = msg.EATEN_LABELS[state ?? "not"];
+    await this.toast(query, `Saved: ${label}`);
+    if (message) {
+      await this.edit(message.chat.id, message.message_id,
+        `${this.eatenText(visit, meal)}\n\nYour answer: <b>${label}</b>`, msg.eatenButtons(visit, meal));
+    }
+    await this.syncGroup(now);
+  }
+
+  private eatenText(visit: Visit, meal: Meal): string {
+    return msg.eatenText(visit, meal, this.store.eaters(visit.id, meal));
+  }
+
+  /** One silent message per meal in the group, edited as people eat. */
+  private async syncEaten(now: number): Promise<void> {
+    const servings = this.servings(now);
+    for (const old of this.store.eatenMessages()) {
+      if (servings.some((s) => s.visit.id === old.visit_id && s.meal === old.meal)) continue;
+      const visit = parseVisit(old.visit_id);
+      const result = visit && await this.edit(old.chat_id, old.message_id, this.eatenText(visit, old.meal), []);
+      if (!result || result.ok || !isTemporary(result)) this.store.forgetEatenMessage(old.visit_id, old.meal);
+    }
+
+    const chatId = this.store.groupId;
+    if (chatId === null) return;
+    for (const { visit, meal } of servings) {
+      const rendered = this.eatenText(visit, meal);
+      const buttons = msg.eatenButtons(visit, meal);
+      const live = this.store.eatenMessages().find((m) => m.visit_id === visit.id && m.meal === meal);
+      if (live?.rendered === rendered) continue;
+      if (live) {
+        const edited = await this.edit(live.chat_id, live.message_id, rendered, buttons);
+        if (edited.ok) this.store.saveEatenMessage({ ...live, rendered });
+        if (edited.ok || isTemporary(edited)) continue;
+      }
+      const sent = await this.send(chatId, rendered, buttons, true);
+      if (sent.ok) {
+        this.store.saveEatenMessage({
+          visit_id: visit.id, meal, chat_id: chatId, message_id: sent.result.message_id, rendered });
+      }
     }
   }
 
@@ -178,6 +284,7 @@ export class Bot {
     const message = query.message;
     const isPrivate = message?.chat.type === "private";
     const current = this.currentVisit(now);
+    if (action.type === "eaten") return this.onEatenButton(query, member, visit, action, now);
 
     if (visit.id !== current.id) {
       await this.toast(query, "That meal is already closed. Nothing was changed.", true);
@@ -309,6 +416,7 @@ export class Bot {
       text: [
         this.statusText(visit),
         "",
+        ...this.servings(now).flatMap((s) => [this.eatenText(s.visit, s.meal), ""]),
         ...(this.isNoCook(visit) ? [] : [personal]),
         `<i>As of ${msg.timeLabel(now)}</i>`,
       ].join("\n"),
@@ -333,11 +441,16 @@ export class Bot {
 
   // Group status
 
+  private async syncGroup(now: number): Promise<void> {
+    await this.syncEaten(now);
+    await this.syncStatus(now);
+  }
+
   /**
    * Makes the group match the database: finishes closed visits, then sends or
    * edits the live message. Safe to call any time, and cron retries failures.
    */
-  private async syncGroup(now: number, canRetry = true): Promise<void> {
+  private async syncStatus(now: number, canRetry = true): Promise<void> {
     const visit = this.currentVisit(now);
     const messages = this.store.statusMessages();
 
@@ -370,7 +483,7 @@ export class Bot {
         visit_id: visit.id, chat_id: chatId, message_id: sent.result.message_id, rendered });
     } else if (sent.migrateTo && canRetry) {
       this.moveGroup(sent.migrateTo);
-      await this.syncGroup(now, false);
+      await this.syncStatus(now, false);
     }
   }
 
@@ -380,13 +493,20 @@ export class Bot {
     return this.visitButtons(visit, now);
   }
 
-  /** Moves the live message to the bottom of the chat, keeping just one. */
+  /** Moves the live messages to the bottom of the chat, keeping one of each. */
   private async repostGroupStatus(now: number): Promise<void> {
     const visit = this.currentVisit(now);
     const find = () => this.store.statusMessages().find((m) => m.visit_id === visit.id);
     const old = find();
     this.store.forgetStatusMessage(visit.id);
+    const eaten = this.store.eatenMessages();
+    for (const m of eaten) this.store.forgetEatenMessage(m.visit_id, m.meal);
     await this.syncGroup(now);
+    for (const m of eaten) {
+      const isResent = this.store.eatenMessages().some((n) => n.visit_id === m.visit_id && n.meal === m.meal);
+      if (isResent) await this.telegram.call("deleteMessage", { chat_id: m.chat_id, message_id: m.message_id });
+      else this.store.saveEatenMessage(m);
+    }
     if (!old) return;
     if (find()) await this.telegram.call("deleteMessage", { chat_id: old.chat_id, message_id: old.message_id });
     else this.store.saveStatusMessage(old);
@@ -396,6 +516,7 @@ export class Bot {
   private moveGroup(newId: number): void {
     this.store.setSetting("group_id", String(newId));
     for (const m of this.store.statusMessages()) this.store.forgetStatusMessage(m.visit_id);
+    for (const m of this.store.eatenMessages()) this.store.forgetEatenMessage(m.visit_id, m.meal);
   }
 
   // Helpers

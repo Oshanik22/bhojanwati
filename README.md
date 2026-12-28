@@ -30,6 +30,7 @@ Lunch: 5
 - **Guests** can be added to a meal. They eat what their host eats.
 - **Away** people count as not eating and get no questions until they are back.
 - **"No cook"** stops the reminders for a visit when the cook is on leave.
+- **"Have you eaten?"** is asked after cooking, with one reminder. The group sees who has eaten, who hasn't, and whose share is free.
 - **No reply counts as eating**, so nobody goes hungry, but it is clearly marked.
 - **"Cooking done"** closes the visit after a confirmation and opens the next one for early answers. Visits also close by themselves.
 - **Invite only.** People join with a private link, up to four. Everyone else is ignored.
@@ -39,6 +40,8 @@ Lunch: 5
 | --- | --- | --- | --- |
 | Breakfast + lunch | 22:00 the night before | Every hour, silently from 01:00 to 06:00 | 12:00 |
 | Dinner | 17:00 | Every hour | 22:00 |
+
+After a meal is cooked, only the people counted for it are asked if they have eaten: breakfast and dinner 30 minutes after cooking is done, lunch at 14:00. There is one reminder an hour later, and the buttons work for 12 hours after cooking.
 
 Times are India time. They live in [`src/config.ts`](src/config.ts), with the meals and buttons.
 
@@ -82,6 +85,7 @@ flowchart LR
 - **Every button names its visit.** A button for a closed visit is refused, so it can't touch a newer meal.
 - **"Cooking done" appears only on the day of the visit**, so tomorrow's breakfast can't be closed tonight. Confirmation expires after two minutes.
 - **"No cook" is a mark, not a close**, so anyone can undo it if the cook turns up.
+- **The eaters list is fixed when cooking ends**, so someone going away later doesn't rewrite who a meal was cooked for.
 - **The group message heals itself.** Cron compares what it should show with what it last showed, and edits only if they differ.
 - **Three secrets, not four.** The webhook secret is derived from the bot token with HMAC.
 - **No bot framework.** The bot uses a handful of Telegram methods, so it has no runtime dependencies.
@@ -96,7 +100,7 @@ npm run typecheck
 npm test
 ```
 
-The tests run in Cloudflare's local Workers runtime with a real SQLite Durable Object. Only Telegram is mocked. They cover the schedule and time zone, duplicate reminders, changed answers, missing replies, guests, away members, cook leave, old buttons, non-members, the webhook check and the setup page. GitHub Actions runs the same commands on every pull request.
+The tests run in Cloudflare's local Workers runtime with a real SQLite Durable Object. Only Telegram is mocked. They cover the schedule and time zone, duplicate reminders, changed answers, missing replies, guests, away members, cook leave, who has eaten, old buttons, non-members, the webhook check and the setup page. GitHub Actions runs the same commands on every pull request.
 
 ## Deploy your own
 
